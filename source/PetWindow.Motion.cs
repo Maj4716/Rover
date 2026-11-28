@@ -20,7 +20,8 @@ namespace RoverPet
         }
 
         private static readonly string[] IdleActions = { "Look", "LookBehind", "Sniff", "HighSniff", "Read", "Scratch", "Wag", "PawPrints" };
-        private static readonly string[] SmallActions = { "Wink", "EarFlick", "Tilt" };
+        private static readonly string[] ClassicActions = { "Lick", "Bark", "Treat" };
+        private static readonly string[] SmallActions = { "Wink", "EarFlick", "Tilt", "TailIdle" };
         private const int NapAfter = 4 * 60 * 1000;
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly Random random = new Random();
@@ -38,13 +39,14 @@ namespace RoverPet
         private long nextSmall;
         private long nextIdle;
         private long lastActive;
+        private int lastIdleAction = -1;
+        private int lastSmallAction = -1;
 
         private long clickDeadline;
         private Point firstClick;
         private int strollOrigin;
-        private int strollTarget;
-        private int strollDuration;
         private long strollEnd;
+        private bool strollDragged;
 
         private Point lastPointer;
         private long trackingUntil;
@@ -55,7 +57,8 @@ namespace RoverPet
 
         public bool IsNapping { get { return motion == "Settle" || motion == "Drowse" || motion == "Sleep"; } }
         public bool IsResting { get { return motion == "LieDown" || motion == "Rest" || motion == "RestBlink"; } }
-        public bool IsLeaving { get { return motion == "Depart"; } }
+        public bool IsLeaving { get { return motion == "Depart" || motion == "LeaveDuringArrival"; } }
+        private bool IsEntering { get { return motion == "Arrive" || motion == "TurnBack"; } }
         private bool IsWalking { get { return motion == "Stand" || motion == "Walk" || motion == "SitDown"; } }
         private bool IsWaking { get { return motion == "Wake" || motion == "WakeRest" || motion == "WakeDrowse"; } }
         private bool CanReturnToIdle
@@ -64,7 +67,7 @@ namespace RoverPet
             {
                 return !IsWalking && !IsWaking && !IsNapping && !IsResting
                     && motion != "Idle" && motion != "TapBlink" && motion != "ReturnToIdle"
-                    && motion != "Depart" && motion != "Arrive";
+                    && !IsLeaving && !IsEntering;
             }
         }
 
@@ -77,12 +80,13 @@ namespace RoverPet
                 case "WakeRest": source = "LieDown"; break;
                 case "WakeDrowse": source = "Drowse"; break;
                 case "SitDown": source = "Stand"; break;
-                case "Arrive": source = "Depart"; break;
+                case "TurnBack": source = "Depart"; break;
+                case "LeaveDuringArrival": source = "Arrive"; break;
                 case "TapBlink": source = "Blink"; break;
             }
             reversed = source != state && state != "TapBlink";
             clip = art.GetClip(source);
-            frameDelay = state == "TapBlink" ? 33 : clip.FrameDelay;
+            frameDelay = state == "TapBlink" ? 33 : state == "TurnBack" ? 55 : clip.FrameDelay;
             motion = state;
             began = now;
             InvalidatePresentation();
@@ -91,7 +95,7 @@ namespace RoverPet
 
         private void ContinueAtSameFrame(string state, long now)
         {
-            int frame = ClipFrame(now);
+            int frame = ShownFrame(now);
             Begin(state, now);
             began -= (reversed ? clip.Count - 1 - frame : frame) * frameDelay;
         }
@@ -137,7 +141,7 @@ namespace RoverPet
 
         private void UpdateTimerInterval()
         {
-            int interval = held || motion == "Walk" || motion == "ReturnToIdle" ? 25 : 50;
+            int interval = held || motion == "Walk" || motion == "ReturnToIdle" || motion == "TurnBack" ? 25 : 50;
             if (timer != null && timer.Interval != interval)
                 timer.Interval = interval;
         }
@@ -156,10 +160,11 @@ namespace RoverPet
             long elapsed = now - began;
             if (motion == "Walk")
             {
-                double progress = Math.Min(1, (double)elapsed / strollDuration);
-                Rectangle work = CurrentWorkArea;
-                int x = (int)Math.Round(strollOrigin + (strollTarget - strollOrigin) * progress);
-                MovePet(new Point(ClampLeft(x, work), Top));
+                if (!strollDragged)
+                {
+                    int x = strollOrigin + WalkOffset(now);
+                    MovePet(new Point(ClampLeft(x, CurrentWorkArea), Top));
+                }
                 if (elapsed >= strollEnd)
                 {
                     Begin("SitDown", now);
@@ -196,6 +201,14 @@ namespace RoverPet
                     Begin("WakeRest", now);
                     break;
                 case "Depart":
+                case "LeaveDuringArrival":
+                    if (held || clickDeadline != 0)
+                    {
+                        TurnBack(now);
+                        break;
+                    }
+                    clickRequest = null;
+                    menuRequest = null;
                     timer.Stop();
                     Hide();
                     Begin("Idle", now);
@@ -209,7 +222,7 @@ namespace RoverPet
 
         private void StartIdleAction(long now)
         {
-            if (Options.AutoPlay && now - lastActive >= NapAfter)
+            if (Options.AutoNap && now - lastActive >= NapAfter)
             {
                 StartAction("Settle", null, now);
                 return;
@@ -229,15 +242,27 @@ namespace RoverPet
                     return;
                 if (Options.AutoPlay)
                 {
-                    Begin(IdleActions[random.Next(IdleActions.Length)], now);
+                    int count = IdleActions.Length + (Options.ClassicIdle ? ClassicActions.Length : 0);
+                    int index = NextIdleIndex(count, ref lastIdleAction);
+                    Begin(index < IdleActions.Length ? IdleActions[index] : ClassicActions[index - IdleActions.Length], now);
                     return;
                 }
             }
             if (Options.AutoPlay && now >= nextSmall)
             {
                 nextSmall = now + random.Next(11000, 23001);
-                Begin(SmallActions[random.Next(SmallActions.Length)], now);
+                Begin(SmallActions[NextIdleIndex(SmallActions.Length, ref lastSmallAction)], now);
             }
+        }
+
+        private int NextIdleIndex(int count, ref int previous)
+        {
+            bool exclude = previous >= 0 && previous < count;
+            int index = random.Next(exclude ? count - 1 : count);
+            if (exclude && index >= previous)
+                index++;
+            previous = index;
+            return index;
         }
 
         private int ClipFrame(long now)
@@ -247,6 +272,12 @@ namespace RoverPet
             int sample = (int)(Math.Max(0, now - began) / frameDelay);
             int frame = motion == "Walk" ? sample % clip.Count : Math.Min(sample, clip.Count - 1);
             return reversed ? clip.Count - 1 - frame : frame;
+        }
+
+        private int ShownFrame(long now)
+        {
+            int shown = previousFrame - clip.First;
+            return shown >= 0 && shown < clip.Count ? shown : ClipFrame(now);
         }
 
         private PointF UpdateGaze(long now, Rectangle target, int frame, Point pointer)
@@ -290,9 +321,11 @@ namespace RoverPet
             Rectangle target = sprite;
             byte opacity = 255;
             string line = Options.Bubbles && now < bubbleEnds ? bubble : null;
-            if (motion == "Depart" || motion == "Arrive")
+            if (IsLeaving || IsEntering)
             {
                 double progress = (double)frame / (clip.Count - 1);
+                if (motion == "Arrive" || motion == "LeaveDuringArrival")
+                    progress = 1 - progress;
                 double travel = Smooth((progress - .23) / .77);
                 double scale = 1 - .73 * travel;
                 int block = Options.RetroPixels ? sprite.Width / art.SpriteSize.Width : 1;
@@ -302,10 +335,11 @@ namespace RoverPet
                 int y = groundOffset - (int)Math.Round(sprite.Height * .39 * travel + art.GroundY * size.Height / art.SpriteSize.Height);
                 target = new Rectangle(new Point(x, y), size);
                 opacity = (byte)Math.Round(255 * (1 - Smooth((progress - .76) / .24)));
-                line = null;
+                if (IsLeaving)
+                    line = null;
             }
             int atlasFrame = clip.First + frame;
-            if (docked && motion != "Depart" && motion != "Arrive")
+            if (docked && !IsLeaving && !IsEntering)
                 target.Offset(0, -Math.Max(0, art.VisibleBottom(atlasFrame, target) - groundOffset));
             int dreams = motion == "Sleep" ? (int)((now - began) / 100 % 30) : -1;
             PointF eyes = UpdateGaze(now, target, atlasFrame, Cursor.Position);
@@ -320,6 +354,7 @@ namespace RoverPet
 
         private void RegisterClick(Point point, long now)
         {
+            TurnBack(now);
             Size tolerance = SystemInformation.DoubleClickSize;
             bool second = clickDeadline != 0 && pressedAt <= clickDeadline
                 && Math.Abs(point.X - firstClick.X) <= Math.Max(2, tolerance.Width / 2)
@@ -375,19 +410,29 @@ namespace RoverPet
             Rectangle work = CurrentWorkArea;
             int leftRoom = Math.Max(0, Left - (work.Left - sprite.Left));
             int rightRoom = Math.Max(0, work.Right - sprite.Right - Left);
-            int minimum = Px(44);
-            if (Math.Max(leftRoom, rightRoom) < minimum)
+            double distance = WalkDistance;
+            int leftCycles = (int)Math.Floor(leftRoom / distance);
+            int rightCycles = (int)Math.Floor(rightRoom / distance);
+            if (leftCycles == 0 && rightCycles == 0)
                 return false;
-            facingRight = leftRoom < minimum || (rightRoom >= minimum && random.Next(2) == 1);
-            int wanted = (int)Math.Round(random.Next(67, 135) * sprite.Width / (art.SpriteSize.Width * 1.35));
-            int distance = Math.Min(wanted, facingRight ? rightRoom : leftRoom);
-            strollTarget = Left + (facingRight ? distance : -distance);
-            int cycle = art.GetClip("Walk").Duration;
-            double pace = sprite.Width * .39;
-            strollDuration = Math.Max(1, (int)Math.Round(distance * 1000 / pace / cycle)) * cycle;
-            strollEnd = strollDuration;
+            facingRight = leftCycles == 0 || (rightCycles > 0 && random.Next(2) == 1);
+            int cycles = Math.Min(random.Next(2, 5), facingRight ? rightCycles : leftCycles);
+            strollEnd = cycles * art.GetClip("Walk").Duration;
+            strollDragged = false;
             Begin("Stand", now);
             return true;
+        }
+
+        private double WalkDistance
+        {
+            get { return art.WalkTravel * (double)sprite.Width / art.SpriteSize.Width; }
+        }
+
+        private int WalkOffset(long now)
+        {
+            long elapsed = Math.Min(strollEnd, Math.Max(0, (held ? Math.Min(now, pressedAt) : now) - began));
+            long frame = elapsed / clip.FrameDelay;
+            return (facingRight ? 1 : -1) * (int)Math.Round(frame * WalkDistance / clip.Count);
         }
 
         public void Act(string action, string line)
@@ -404,7 +449,7 @@ namespace RoverPet
             var request = new PendingAction(action, line);
             if (direct) clickRequest = request;
             else menuRequest = request;
-            bool wait = IsWaking || motion == "Arrive" || (IsResting && motion != "Rest" && action == "Settle");
+            bool wait = IsWaking || IsEntering || (IsResting && motion != "Rest" && action == "Settle");
             if (!wait)
             {
                 if (IsNapping || (IsResting && action != "Settle"))
@@ -423,12 +468,21 @@ namespace RoverPet
 
         private void ReturnToIdle(long now)
         {
-            int shown = previousFrame - clip.First;
-            int frame = shown >= 0 && shown < clip.Count ? shown : ClipFrame(now);
+            int frame = ShownFrame(now);
+            int fast = Math.Max(1, clip.FrameDelay * 2 / 5);
+            reversed = frame * fast < (clip.Count - frame - 1) * clip.FrameDelay;
+            frameDelay = reversed ? fast : clip.FrameDelay;
+            if (motion == "Read" && frame >= art.ReadOpen)
+            {
+                reversed = false;
+                frameDelay = clip.FrameDelay;
+                if (frame < art.ReadTurn)
+                    frame = art.ReadClose;
+                else if (frame < art.ReadClose)
+                    frameDelay = clip.FrameDelay * 7 / 10;
+            }
             motion = "ReturnToIdle";
-            reversed = true;
-            frameDelay = Math.Max(1, clip.FrameDelay * 2 / 5);
-            began = now - (clip.Count - 1 - frame) * frameDelay;
+            began = now - (reversed ? clip.Count - 1 - frame : frame) * frameDelay;
             InvalidatePresentation();
             UpdateTimerInterval();
         }
@@ -513,12 +567,14 @@ namespace RoverPet
         {
             if (!Visible || IsLeaving)
                 ShowPet();
-            else if (motion == "Arrive")
+            else if (IsEntering)
             {
                 clickRequest = null;
                 menuRequest = null;
+                clickDeadline = 0;
                 SavePosition();
-                ContinueAtSameFrame("Depart", clock.ElapsedMilliseconds);
+                ContinueAtSameFrame(motion == "Arrive" ? "LeaveDuringArrival" : "Depart", clock.ElapsedMilliseconds);
+                RenderFrame(clock.ElapsedMilliseconds);
             }
             else
                 Act("Depart", null);
@@ -529,6 +585,7 @@ namespace RoverPet
             if (!Visible)
             {
                 long now = clock.ElapsedMilliseconds;
+                clickDeadline = 0;
                 Touch(now);
                 Begin("Arrive", now);
                 RenderFrame(now);
@@ -536,8 +593,20 @@ namespace RoverPet
                 timer.Start();
             }
             else if (IsLeaving)
-                ContinueAtSameFrame("Arrive", clock.ElapsedMilliseconds);
+            {
+                long now = clock.ElapsedMilliseconds;
+                TurnBack(now);
+                RenderFrame(now);
+            }
             BringToFront();
+        }
+
+        private void TurnBack(long now)
+        {
+            if (!IsLeaving)
+                return;
+            ContinueAtSameFrame(motion == "Depart" ? "TurnBack" : "Arrive", now);
+            timer.Start();
         }
     }
 }

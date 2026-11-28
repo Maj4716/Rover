@@ -178,6 +178,26 @@ namespace RoverPet
                 return (int)Math.Round(graphics.DpiX);
         }
 
+        internal static string MonitorId(string screenName)
+        {
+            var device = new DisplayDevice { Size = Marshal.SizeOf(typeof(DisplayDevice)) };
+            const uint deviceInterfaceName = 1;
+            if (EnumDisplayDevices(screenName, 0, ref device, deviceInterfaceName) && !String.IsNullOrEmpty(device.Id))
+                return device.Id;
+            return screenName;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DisplayDevice
+        {
+            public int Size;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Description;
+            public uint State;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Id;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Key;
+        }
+
         [StructLayout(LayoutKind.Sequential)]
         internal struct BitmapInfo
         {
@@ -224,6 +244,9 @@ namespace RoverPet
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         internal static extern IntPtr FindWindow(string windowClass, string title);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool EnumDisplayDevices(string device, uint index, ref DisplayDevice result, uint flags);
 
         [DllImport("user32.dll")]
         internal static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
