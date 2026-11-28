@@ -6,7 +6,7 @@ import numpy as np
 from numba import njit
 from numba.extending import register_jitable
 
-from gaze import PUPIL_RADIUS_X, PUPIL_RADIUS_Y, pupil_center
+from gaze import PUPIL_RADIUS, pupil_center
 
 pupil_center = register_jitable(pupil_center)
 
@@ -17,7 +17,7 @@ SCLERA = (235., 231., 219.)
 PUPIL = (10., 8., 5.)
 LID_RIM = (164., 151., 128.)
 LID_LINE = (140., 86., 24.)
-LIP = (104., 55., 17.)
+LIP = (119., 59., 20.)
 COLLAR = (225., 30., 10.)
 
 
@@ -240,13 +240,13 @@ def coat_occlusion(u, v, depth, nx, ny, nz, origins, axes, kinds, screen, bounds
 
 @njit(nogil=True)
 def eye_color(x, y, z, eye_depth, expression, red, green, blue, live_eyes):
-    if z < .161 or y < .041 or y > .414 or abs(x) > .315:
+    if z < .161 or y < .054 or y > .436 or abs(x) > .313:
         return red, green, blue, 0., 0., 0., 0
     blink, gaze_x, gaze_y, _, _, wink = expression
     side = 1 if x >= 0 else -1
     blink = max(blink, wink if side == 1 else 0.)
-    eye_y = (y - .207 + side * .010) / .145
-    width = .148 * (1 - clamp(-side * eye_depth * .31, 0., .10))
+    eye_y = (y - .236 + side * .010) / .142
+    width = .145 * (1 - clamp(-side * eye_depth * .37, 0., .116))
     eye_x = (x - side * .153 - side * .020 * (z - .360)) / width
     oval = eye_x * eye_x + eye_y * eye_y
     front = clamp((z - .161) / .083, 0., 1.)
@@ -260,7 +260,7 @@ def eye_color(x, y, z, eye_depth, expression, red, green, blue, live_eyes):
     if not live_eyes and reveal > 0:
         dx, dy = pupil_center(gaze_x, gaze_y, side)
         pupil_x, pupil_y = eye_x - dx, eye_y - dy
-        pupil = (pupil_x / PUPIL_RADIUS_X) ** 2 + (pupil_y / PUPIL_RADIUS_Y) ** 2
+        pupil = (pupil_x * pupil_x + pupil_y * pupil_y) / (PUPIL_RADIUS * PUPIL_RADIUS)
         ink = clamp((1.12 - pupil) * 6.4, 0., 1.)
         catch = clamp(1.05 - ((pupil_x + .130) / .154) ** 2 - ((pupil_y - .131) / .122) ** 2, 0., 1.)
         r += (PUPIL[0] + 204 * catch - r) * ink
@@ -296,7 +296,7 @@ def collar_color(x, y, z, red, green, blue):
 
 @njit(cache=True, nogil=True)
 def muzzle_color(x, y, z, expression, red, green, blue):
-    if z < .426 or y > -.096 or y < -.487:
+    if z < .426 or y > -.126 or y < -.487:
         return red, green, blue
     smile, pant = expression[3], expression[4]
     width = .289 + .031 * smile
@@ -304,10 +304,10 @@ def muzzle_color(x, y, z, expression, red, green, blue):
     if abs(lateral) > 1.06:
         return red, green, blue
     dent = max(0., 1 - lateral * lateral)
-    center = -.164 - .061 * pant + (.018 + smile * .091) * lateral * lateral + .008 * sin(3.2 * lateral)
-    gap = (.030 + .093 * pant) * sqrt(dent)
+    center = -.181 - .044 * pant + (.009 + smile * .044) * lateral * lateral + .008 * sin(3.2 * lateral)
+    gap = (.025 + .088 * pant) * sqrt(dent)
     front = clamp((z - .426) / .072, 0., 1.)
-    underlip = clamp(1 - abs(y - (center - gap - .029)) / .050, 0., 1.) * dent * front
+    underlip = clamp(1 - abs(y - (center - gap - .029)) / .044, 0., 1.) * dent * front
     red, green, blue = red + 35 * underlip, green + 45 * underlip, blue + 15 * underlip
     lip = clamp((gap - abs(y - center)) / .026 + .48, 0., 1.) * front
     return red + (LIP[0] - red) * lip, green + (LIP[1] - green) * lip, blue + (LIP[2] - blue) * lip

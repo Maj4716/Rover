@@ -8,7 +8,7 @@ import struct
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from gaze import NEUTRAL_GAZE, PUPIL_RADIUS_X, PUPIL_RADIUS_Y, pupil_center
+from gaze import PUPIL_RADIUS, pupil_center
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -117,7 +117,7 @@ def draw_pupils(pet, mask, gaze):
     centers = np.array([pupil_center(*gaze, side) for side in (-1, 1)])
     dx, dy = centers[mask[:, 5]].T
     u, v = (u - 128) / 112 - dx, (v - 128) / 112 - dy
-    ink = np.clip((1.12 - (u / PUPIL_RADIUS_X) ** 2 - (v / PUPIL_RADIUS_Y) ** 2) * 6.4, 0, 1) * reveal / 255
+    ink = np.clip((1.12 - (u * u + v * v) / (PUPIL_RADIUS * PUPIL_RADIUS)) * 6.4, 0, 1) * reveal / 255
     glint = np.clip(1.05 - ((u + .130) / .154) ** 2 - ((v - .131) / .122) ** 2, 0, 1)
     pigment = np.array([10, 8, 5]) + glint[:, None] * np.array([204, 204, 198])
     rgba = np.array(pet)
@@ -133,14 +133,13 @@ def main():
     raw_size, *entries = (art / "rover.csv").read_text(encoding="ascii").splitlines()
     width, height, _, eye_x, eye_y = map(float, raw_size.split(","))
     width, height = int(width), int(height)
+    zoom = 3
+    display_w, display_h = width * zoom, height * zoom
     clips, frames, masks = {}, [], []
-    walk_travel = 0
     for name, *fields in (line.split(",") for line in entries):
         if name == "@frame":
             frames.append(tuple(map(int, fields)))
-        elif name == "@walk":
-            walk_travel = int(fields[0])
-        elif not name.startswith("@"):
+        else:
             clips[name] = tuple(map(int, fields))
     with (art / "rover.eyes").open("rb") as eyes:
         for _ in frames:
@@ -150,48 +149,33 @@ def main():
     landscape = field()
     images, delays = [], []
 
-    def add(name, label, english, indices=None, hold=0, cursor_positions=(), reverse=False, zoom=3):
+    def add(name, label, english, indices=None, hold=0, cursor_positions=(), reverse=False, gaze=(.054, .176)):
         backdrop = panel(landscape, label, english)
         first, count, delay = clips[name]
         sequence = list(range(count)) if indices is None else indices
-        display_w, display_h = width * zoom, height * zoom
         x_base = (WIDTH + 266 - display_w) // 2
-        y_base = (HEIGHT - display_h) // 2
-        if name == "Walk":
-            ruler = ImageDraw.Draw(backdrop)
-            line_y = y_base + planted + 6
-            left, right = x_base - 40, x_base + width + 40
-            ruler.line((left, line_y, right, line_y), fill="#e1ecbc")
-            for x in range(left, right + 1, 8):
-                ruler.line((x, line_y, x, line_y + (5 if (x - left) % 32 == 0 else 3)), fill="#e1ecbc")
-            x_base += -walk_travel if reverse else walk_travel
         for step, index in enumerate(sequence):
             x, y, w, h, dx, dy, _, _ = frames[first + index]
             pet = Image.new("RGBA", (width, height))
             pet.paste(atlas.crop((x, y, x + w, y + h)), (dx, dy))
-            look = NEUTRAL_GAZE
+            look = gaze
             if cursor_positions:
                 px, py = cursor_positions[step]
                 horizontal = min(1, max(-1, (px - x_base - eye_x * zoom) / (.66 * display_w)))
-                vertical = min(1, max(-1, (py - y_base - eye_y * zoom) / (.55 * display_h)))
-                look = (NEUTRAL_GAZE[0] + .51 * horizontal, NEUTRAL_GAZE[1] - (.51 if vertical > 0 else .45) * vertical)
+                vertical = min(1, max(-1, (py - 12 - eye_y * zoom) / (.55 * display_h)))
+                look = (.054 + .51 * horizontal, .176 - (.51 if vertical > 0 else .45) * vertical)
             pet = draw_pupils(pet, masks[first + index], look)
-            origin = (x_base, y_base)
+            origin = (x_base, 12)
             size = (display_w, display_h)
-            if name == "Walk":
-                direction = 1 if reverse else -1
-                origin = (x_base + direction * round(step * walk_travel / count), y_base)
-            if name in ("Depart", "Arrive"):
+            if name == "Depart":
                 progress = index / (count - 1)
-                if name == "Arrive":
-                    progress = 1 - progress
                 travel = smooth((progress - .23) / .77)
                 factor = 1 - .73 * travel
                 logical = (round(width * factor), round(height * factor))
                 size = (logical[0] * zoom, logical[1] * zoom)
                 x_pos = x_base + (display_w - size[0]) / 2 - display_w * .27 * travel
                 foot = planted * zoom
-                y_pos = y_base + foot * (1 - logical[1] / height) - display_h * .39 * travel
+                y_pos = 12 + foot * (1 - logical[1] / height) - display_h * .39 * travel
                 origin = (round(x_pos), round(y_pos))
                 opacity = 1 - smooth((progress - .76) / .24)
                 pet.putalpha(pet.getchannel("A").point(lambda alpha: round(alpha * opacity)))
@@ -210,12 +194,7 @@ def main():
             images.append(image.convert("RGB"))
             delays.append(hold or delay)
 
-    add("Idle", "原寸端坐 · 1×", "Sitting at 1×", hold=1250, zoom=1)
-    walk_count = clips["Walk"][1]
-    two_cycles = [step % walk_count for step in range(walk_count * 2 + 1)]
-    add("Walk", "原寸散步 · 向左", "1× walk left", two_cycles, zoom=1)
-    add("Walk", "原寸散步 · 向右", "1× walk right", two_cycles, reverse=True, zoom=1)
-    add("TailIdle", "静坐轻动尾尖", "Resting tail", zoom=3)
+    add("Idle", "端坐待机", "Sitting", hold=850)
     add("Idle", "眼睛跟随鼠标", "Following the cursor", [0, 0, 0], hold=530,
         cursor_positions=[(316, 68), (548, 65), (540, 236)])
     add("Blink", "眨眼时继续跟随", "Tracking through a blink", cursor_positions=[(540, 68)] * clips["Blink"][1])
@@ -226,10 +205,10 @@ def main():
     add("Wag", "伏低摇尾", "Play bow")
     add("Bark", "汪一声", "Barking")
     add("Lick", "舔一下", "Licking")
-    add("PawPrints", "亮出爪印", "Paw prints")
+    add("PawPrints", "留下爪印", "Paw prints")
     add("Rest", "趴一会儿", "Resting", hold=850)
     add("Depart", "转身走远", "Walking away")
-    add("Arrive", "从远处跑回来", "Coming back")
+    add("Depart", "从远处跑回来", "Coming back", list(reversed(range(clips["Depart"][1]))))
     add("Settle", "趴下打盹", "Settling down", reverse=True)
     add("Sleep", "趴下打盹", "Napping", [0] * 20, reverse=True)
     color_sample = Image.new("RGB", (WIDTH, HEIGHT * 8))

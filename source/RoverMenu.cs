@@ -15,8 +15,6 @@ namespace RoverPet
         private readonly ToolStripMenuItem[] sizes;
         private readonly ToolStripMenuItem onTop;
         private readonly ToolStripMenuItem autoPlay;
-        private readonly ToolStripMenuItem classicIdle;
-        private readonly ToolStripMenuItem autoNap;
         private readonly ToolStripMenuItem roam;
         private readonly ToolStripMenuItem bubbles;
         private readonly ToolStripMenuItem tracking;
@@ -45,7 +43,7 @@ namespace RoverPet
                 new ToolStripSeparator(),
                 Item("汪一声", () => pet.Act("Bark", null)),
                 Item("舔一下", () => pet.Act("Lick", null)),
-                Item("亮出爪印", () => pet.Act("PawPrints", null)),
+                Item("留下爪印", () => pet.Act("PawPrints", null)),
                 Item("走几步", pet.TakeWalk)
             });
 
@@ -67,17 +65,12 @@ namespace RoverPet
             size.DropDownItems.AddRange(sizes);
             onTop = Item("始终置顶", pet.ToggleOnTop);
             autoPlay = Item("自动待机动作", pet.ToggleAutoPlay);
-            classicIdle = Item("经典待机表演", pet.ToggleClassicIdle);
-            autoNap = Item("自动打盹", pet.ToggleAutoNap);
             roam = Item("自动在桌面散步", pet.ToggleRoam);
             bubbles = Item("显示互动气泡", pet.ToggleBubbles);
             tracking = Item("眼睛跟随鼠标", pet.ToggleTracking);
             pixelMode = Item("复古像素", pet.TogglePixelMode);
             pixelMode.ToolTipText = "勾选后按整数倍放大，取消勾选切换到平滑显示";
-            appearance.DropDownItems.AddRange(new ToolStripItem[]
-            {
-                size, pixelMode, new ToolStripSeparator(), onTop, tracking, autoPlay, classicIdle, autoNap, roam, bubbles
-            });
+            appearance.DropDownItems.AddRange(new ToolStripItem[] { size, pixelMode, new ToolStripSeparator(), onTop, tracking, autoPlay, roam, bubbles });
             visibility = Item("隐藏到托盘", pet.ToggleVisible);
 
             Items.AddRange(new ToolStripItem[]
@@ -94,9 +87,6 @@ namespace RoverPet
                 visibility.Text = pet.Visible && !pet.IsLeaving ? "隐藏到托盘" : "显示 Rover";
                 onTop.Checked = options.StayOnTop;
                 autoPlay.Checked = options.AutoPlay;
-                classicIdle.Checked = options.ClassicIdle;
-                classicIdle.Enabled = options.AutoPlay;
-                autoNap.Checked = options.AutoNap;
                 roam.Checked = options.Roam;
                 bubbles.Checked = options.Bubbles;
                 tracking.Checked = options.TrackEyes;

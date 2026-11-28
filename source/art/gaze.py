@@ -3,9 +3,7 @@
 from math import sqrt
 
 
-NEUTRAL_GAZE = (.040, .022)
-PUPIL_RADIUS_X = .504
-PUPIL_RADIUS_Y = .558
+PUPIL_RADIUS = .535
 PUPIL_TRAVEL = .399
 
 

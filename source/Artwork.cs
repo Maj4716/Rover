@@ -53,13 +53,8 @@ namespace RoverPet
         private int scale;
         public readonly Size SpriteSize;
         public readonly Icon Icon;
-        public readonly int WalkTravel;
-        public readonly int ReadOpen;
-        public readonly int ReadTurn;
-        public readonly int ReadClose;
-        internal static readonly PointF NeutralGaze = new PointF(.040f, .022f);
-        private const double PupilRadiusX = .504;
-        private const double PupilRadiusY = .558;
+        internal static readonly PointF NeutralGaze = new PointF(.054f, .176f);
+        private const double PupilRadius = .535;
         private const double PupilTravel = .399;
 
         public Artwork(bool retro)
@@ -77,14 +72,6 @@ namespace RoverPet
                     string[] entry = line.Split(',');
                     if (entry[0] == "@frame")
                         entries.Add(new Frame(entry));
-                    else if (entry[0] == "@walk")
-                        WalkTravel = Number(entry[1]);
-                    else if (entry[0] == "@read")
-                    {
-                        ReadOpen = Number(entry[1]);
-                        ReadTurn = Number(entry[2]);
-                        ReadClose = Number(entry[3]);
-                    }
                     else
                         clips.Add(entry[0], new Clip(Number(entry[1]), Number(entry[2]), Number(entry[3])));
                 }
@@ -102,7 +89,6 @@ namespace RoverPet
                 eyeAnchors[frame] = MeasureEyes(eyeMasks[1][frame], eyeAnchor);
             UseStableAnchor("Blink", "Idle");
             UseStableAnchor("Wink", "Idle");
-            UseStableAnchor("TailIdle", "Idle");
             UseStableAnchor("RestBlink", "Rest");
             using (var icon = assembly.GetManifestResourceStream("rover.icon"))
             using (var loaded = new Icon(icon))
@@ -274,7 +260,7 @@ namespace RoverPet
                     PointF center = mask[index + 5] == 0 ? left : right;
                     double x = (mask[index + 2] - 128) / 112.0 - center.X;
                     double y = (mask[index + 3] - 128) / 112.0 - center.Y;
-                    double pupil = x * x / (PupilRadiusX * PupilRadiusX) + y * y / (PupilRadiusY * PupilRadiusY);
+                    double pupil = (x * x + y * y) / (PupilRadius * PupilRadius);
                     double ink = Clamp((1.12 - pupil) * 6.4, 0, 1) * (mask[index + 4] / 255.0);
                     if (ink < .01)
                         continue;
