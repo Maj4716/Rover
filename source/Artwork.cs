@@ -53,7 +53,8 @@ namespace RoverPet
         private int scale;
         public readonly Size SpriteSize;
         public readonly Icon Icon;
-        internal static readonly PointF NeutralGaze = new PointF(.054f, .176f);
+        internal readonly PointF NeutralGaze;
+        internal readonly int WalkTravel;
         private const double PupilRadius = .535;
         private const double PupilTravel = .399;
 
@@ -67,6 +68,9 @@ namespace RoverPet
                 string[] size = csv.ReadLine().Split(',');
                 SpriteSize = new Size(Number(size[0]), Number(size[1]));
                 eyeAnchor = new PointF(float.Parse(size[3], CultureInfo.InvariantCulture), float.Parse(size[4], CultureInfo.InvariantCulture));
+                NeutralGaze = size.Length >= 7
+                    ? new PointF(float.Parse(size[5], CultureInfo.InvariantCulture), float.Parse(size[6], CultureInfo.InvariantCulture))
+                    : new PointF(.054f, .176f);
                 for (string line = csv.ReadLine(); line != null; line = csv.ReadLine())
                 {
                     string[] entry = line.Split(',');
@@ -75,6 +79,7 @@ namespace RoverPet
                     else
                         clips.Add(entry[0], new Clip(Number(entry[1]), Number(entry[2]), Number(entry[3])));
                 }
+                WalkTravel = size.Length >= 8 ? Number(size[7]) : (int)Math.Round(SpriteSize.Width * .39 * clips["Walk"].Duration / 1000);
             }
             frames = entries.ToArray();
             eyeMasks = new[] { new byte[frames.Length][], new byte[frames.Length][] };
@@ -175,10 +180,12 @@ namespace RoverPet
             return GazeAt(flipped ? -dx : dx, dy);
         }
 
-        public static PointF GazeAt(double horizontal, double vertical)
+        public PointF GazeAt(double horizontal, double vertical)
         {
-            return new PointF(NeutralGaze.X + .51f * (float)Clamp(horizontal, -1, 1),
-                              NeutralGaze.Y - (vertical > 0 ? .51f : .45f) * (float)Clamp(vertical, -1, 1));
+            double xLimit = horizontal < 0 ? -.456 : .564;
+            double yLimit = vertical > 0 ? -.334 : .626;
+            return new PointF((float)(NeutralGaze.X + (xLimit - NeutralGaze.X) * Math.Min(1, Math.Abs(horizontal))),
+                              (float)(NeutralGaze.Y + (yLimit - NeutralGaze.Y) * Math.Min(1, Math.Abs(vertical))));
         }
 
         public void Draw(Graphics graphics, int frame, Rectangle target, bool facingRight, PointF gaze)

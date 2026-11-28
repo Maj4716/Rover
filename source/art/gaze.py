@@ -3,8 +3,20 @@
 from math import sqrt
 
 
+NEUTRAL_GAZE = (.30, -.06)
+LEGACY_NEUTRAL_GAZE = (.054, .176)
+TRACKING_LEFT, TRACKING_RIGHT = -.456, .564
+TRACKING_DOWN, TRACKING_UP = -.334, .626
 PUPIL_RADIUS = .535
 PUPIL_TRAVEL = .399
+
+
+def gaze_at(horizontal, vertical, neutral=NEUTRAL_GAZE):
+    neutral_x, neutral_y = neutral
+    x_target = TRACKING_LEFT if horizontal < 0 else TRACKING_RIGHT
+    y_target = TRACKING_DOWN if vertical > 0 else TRACKING_UP
+    return (neutral_x + (x_target - neutral_x) * min(1., abs(horizontal)),
+            neutral_y + (y_target - neutral_y) * min(1., abs(vertical)))
 
 
 def pupil_center(gaze_x, gaze_y, side):

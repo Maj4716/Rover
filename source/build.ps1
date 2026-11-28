@@ -35,4 +35,8 @@ $options = @(
 )
 & $compiler @options @sources
 if ($LASTEXITCODE -ne 0) { throw 'Rover compilation failed.' }
+if ($RenderArtwork) {
+    & python (Join-Path $source 'art\make_preview.py')
+    if ($LASTEXITCODE -ne 0) { throw 'Preview rendering failed.' }
+}
 Write-Output $destination

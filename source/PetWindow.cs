@@ -11,6 +11,7 @@ namespace RoverPet
     internal sealed partial class PetWindow : Form
     {
         public const string WindowTitle = "Rover 桌宠";
+        private const float LegacyGroundY = 89f;
         private readonly Artwork art;
         private readonly Timer timer;
         private readonly NotifyIcon tray;
@@ -45,6 +46,7 @@ namespace RoverPet
         {
             this.art = art;
             Options = options;
+            gaze = glance = art.NeutralGaze;
             Text = WindowTitle;
             Icon = art.Icon;
             AutoScaleMode = AutoScaleMode.None;
@@ -53,19 +55,22 @@ namespace RoverPet
             StartPosition = FormStartPosition.Manual;
             TopMost = options.StayOnTop;
 
-            Screen screen = options.Position.HasValue ? Screen.FromPoint(options.Position.Value) : Screen.PrimaryScreen;
+            Screen screen = StartupScreen();
             Rectangle work = screen.WorkingArea;
-            int initialDpi = Native.MonitorDpi(new Point(screen.Bounds.Left + screen.Bounds.Width / 2,
-                                                        screen.Bounds.Top + screen.Bounds.Height / 2));
+            int initialDpi = ScreenDpi(screen);
             options.MigrateRetroScale(initialDpi);
             RebuildSurface(initialDpi);
             var initial = options.Position ?? new Point(work.Right - sprite.Right - Px(17), work.Bottom - groundOffset);
-            Location = OnWorkArea(initial, work, true);
+            if (options.Placement != null)
+                initial = options.Placement.Restore(work) - new Size(sprite.Left + sprite.Width / 2, groundOffset);
+            else if (options.Position.HasValue)
+                initial.Y += GroundOffsetAt(sprite.Size, initialDpi, LegacyGroundY) - groundOffset;
+            Location = OnWorkArea(initial, work, options.Placement == null);
             docked = Top + groundOffset == work.Bottom;
             lastActive = clock.ElapsedMilliseconds;
             ScheduleIdle(lastActive);
             Begin("Idle", lastActive);
-            if (!options.Position.HasValue)
+            if (options.Placement == null && !options.Position.HasValue)
                 Say("嘿，我是 Rover！", lastActive, 2650);
 
             menu = new RoverMenu(this);
@@ -73,6 +78,8 @@ namespace RoverPet
             tray.MouseDoubleClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowPet(); };
             timer = new Timer { Interval = 50 };
             timer.Tick += delegate { Tick(); };
+            if (options.Placement == null && options.Position.HasValue)
+                SavePosition();
         }
 
         protected override bool ShowWithoutActivation { get { return true; } }
@@ -110,12 +117,52 @@ namespace RoverPet
             return (int)Math.Round(pixels * dpi / 96f);
         }
 
+        private static int ScreenDpi(Screen screen)
+        {
+            Rectangle bounds = screen.Bounds;
+            return Math.Max(96, Native.MonitorDpi(new Point(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2)));
+        }
+
+        private Screen StartupScreen()
+        {
+            Screen[] screens = Screen.AllScreens;
+            int primary = Math.Max(0, Array.FindIndex(screens, screen => screen.Primary));
+            if (Options.Placement != null)
+            {
+                string[] ids = Array.ConvertAll(screens, screen => Native.MonitorId(screen.DeviceName));
+                return screens[SavedPlacement.FindDisplay(Options.Placement.Display, ids, primary)];
+            }
+            if (!Options.Position.HasValue || screens.Length == 1)
+                return screens[primary];
+
+            Point oldOrigin = Options.Position.Value;
+            int nearest = Array.IndexOf(screens, Screen.FromPoint(oldOrigin));
+            Point[] offsets = Array.ConvertAll(screens, screen =>
+            {
+                int screenDpi = ScreenDpi(screen);
+                Size size = SpriteSizeAt(screenDpi);
+                return new Point(Math.Max(size.Width, Scale(150, screenDpi)) / 2, GroundOffsetAt(size, screenDpi, LegacyGroundY));
+            });
+            Rectangle[] bounds = Array.ConvertAll(screens, screen => screen.Bounds);
+            return screens[SavedPlacement.FindLegacyDisplay(oldOrigin, bounds, offsets, nearest < 0 ? primary : nearest)];
+        }
+
+        private Size SpriteSizeAt(int screenDpi)
+        {
+            double zoom = Options.RetroPixels ? Options.RetroScaleAt(screenDpi) : Options.Zoom * screenDpi / 9600.0;
+            return new Size((int)Math.Round(art.SpriteSize.Width * zoom), (int)Math.Round(art.SpriteSize.Height * zoom));
+        }
+
+        private int GroundOffsetAt(Size size, int screenDpi, float groundY)
+        {
+            return Scale(58, screenDpi) + (int)Math.Ceiling(groundY * size.Height / art.SpriteSize.Height);
+        }
+
         private void RebuildSurface(int monitorDpi)
         {
             int newDpi = Math.Max(96, monitorDpi);
             int margin = Scale(58, newDpi);
-            double zoom = Options.RetroPixels ? Options.RetroScale : Options.Zoom * newDpi / 9600.0;
-            var size = new Size((int)Math.Round(art.SpriteSize.Width * zoom), (int)Math.Round(art.SpriteSize.Height * zoom));
+            Size size = SpriteSizeAt(newDpi);
             int width = Math.Max(size.Width, Scale(150, newDpi));
             var next = new LayeredCanvas(new Size(width, size.Height + margin));
             LayeredCanvas nextDecoration = null;
@@ -140,7 +187,7 @@ namespace RoverPet
             dpi = newDpi;
             bubbleMargin = margin;
             sprite = new Rectangle((width - size.Width) / 2, margin, size.Width, size.Height);
-            groundOffset = margin + (int)Math.Ceiling(art.GroundY * size.Height / art.SpriteSize.Height);
+            groundOffset = GroundOffsetAt(size, newDpi, art.GroundY);
             Size = next.Size;
             InvalidatePresentation();
         }
@@ -179,14 +226,13 @@ namespace RoverPet
             rebuilding = true;
             try
             {
-                int oldLeft = Left;
                 Point pointer = Cursor.Position;
                 Point center = new Point(suggested.Left + suggested.Width / 2, suggested.Top + suggested.Height / 2);
                 Rectangle work = Screen.FromPoint(held ? pointer : center).WorkingArea;
                 RebuildSurface(newDpi);
                 var point = new Point(suggested.Left, docked && !held ? work.Bottom - groundOffset : suggested.Top);
                 Location = held ? point : OnWorkArea(point, work, false);
-                ShiftWalkPath(Left - oldLeft);
+                ReanchorWalkPath();
                 if (held)
                     dragOrigin = Location - new Size(pointer.X - pressAt.X, pointer.Y - pressAt.Y);
                 docked = !held && Top + groundOffset == work.Bottom;
@@ -337,6 +383,11 @@ namespace RoverPet
             pressedAt = clock.ElapsedMilliseconds;
             pressAt = pointer;
             dragOrigin = Location;
+            if (IsLeaving)
+            {
+                ReturnFromDeparture(pressedAt);
+                RenderFrame(pressedAt);
+            }
             UpdateTimerInterval();
         }
 
@@ -391,7 +442,7 @@ namespace RoverPet
                     ContinueAtSameFrame("SitDown", now);
                 else if (motion == "Walk")
                 {
-                    strollOrigin = strollTarget = Left;
+                    strollDragged = true;
                     FinishWalkCycle(now);
                 }
                 SavePosition();
@@ -432,19 +483,17 @@ namespace RoverPet
             RebuildSurface(dpi);
             var anchor = new Point(before.Left + (before.Width - Width) / 2, (docked ? work.Bottom : foot) - groundOffset);
             MovePet(OnWorkArea(anchor, work, false));
-            ShiftWalkPath(Left - before.Left);
+            ReanchorWalkPath();
             if (held)
                 dragOrigin.Offset(Left - before.Left, Top - before.Top);
             if (Visible) RenderFrame(clock.ElapsedMilliseconds);
             SavePosition();
         }
 
-        private void ShiftWalkPath(int delta)
+        private void ReanchorWalkPath()
         {
-            if (!IsWalking)
-                return;
-            strollOrigin += delta;
-            strollTarget += delta;
+            if (motion == "Walk")
+                strollOrigin = Left - WalkOffset(clock.ElapsedMilliseconds);
         }
 
         public void ToggleOnTop()
@@ -485,6 +534,9 @@ namespace RoverPet
         private void SavePosition()
         {
             Options.Position = Location;
+            var feet = new Point(Left + sprite.Left + sprite.Width / 2, Top + groundOffset);
+            Screen screen = Screen.FromPoint(new Point(feet.X, feet.Y - 1));
+            Options.Placement = SavedPlacement.Capture(Native.MonitorId(screen.DeviceName), screen.WorkingArea, feet);
             Options.Save();
         }
 

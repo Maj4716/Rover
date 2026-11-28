@@ -8,7 +8,7 @@ import struct
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-from gaze import PUPIL_RADIUS, pupil_center
+from gaze import LEGACY_NEUTRAL_GAZE, PUPIL_RADIUS, gaze_at, pupil_center
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -131,10 +131,11 @@ def main():
     art = ROOT / "source" / "assets"
     atlas = Image.open(art / "rover_retro.png").convert("RGBA")
     raw_size, *entries = (art / "rover.csv").read_text(encoding="ascii").splitlines()
-    width, height, _, eye_x, eye_y = map(float, raw_size.split(","))
+    header = raw_size.split(",")
+    width, height, _, eye_x, eye_y = map(float, header[:5])
     width, height = int(width), int(height)
-    zoom = 3
-    display_w, display_h = width * zoom, height * zoom
+    neutral = tuple(map(float, header[5:7])) if len(header) >= 7 else LEGACY_NEUTRAL_GAZE
+    walk_travel = int(header[7]) if len(header) >= 8 else 0
     clips, frames, masks = {}, [], []
     for name, *fields in (line.split(",") for line in entries):
         if name == "@frame":
@@ -149,24 +150,37 @@ def main():
     landscape = field()
     images, delays = [], []
 
-    def add(name, label, english, indices=None, hold=0, cursor_positions=(), reverse=False, gaze=(.054, .176)):
+    def add(name, label, english, indices=None, hold=0, cursor_positions=(), reverse=False, zoom=3):
         backdrop = panel(landscape, label, english)
         first, count, delay = clips[name]
         sequence = list(range(count)) if indices is None else indices
+        display_w, display_h = width * zoom, height * zoom
         x_base = (WIDTH + 266 - display_w) // 2
+        y_base = 12 if zoom == 3 else (HEIGHT - display_h) // 2
+        if name == "Walk":
+            ruler = ImageDraw.Draw(backdrop)
+            y = y_base + planted + 5
+            left, right = x_base - 40, x_base + width + 40
+            ruler.line((left, y, right, y), fill="#e1ecbc")
+            for x in range(left, right + 1, 8):
+                ruler.line((x, y, x, y + (5 if (x - left) % 32 == 0 else 3)), fill="#e1ecbc")
+            x_base += -walk_travel if reverse else walk_travel
         for step, index in enumerate(sequence):
             x, y, w, h, dx, dy, _, _ = frames[first + index]
             pet = Image.new("RGBA", (width, height))
             pet.paste(atlas.crop((x, y, x + w, y + h)), (dx, dy))
-            look = gaze
+            look = neutral
             if cursor_positions:
                 px, py = cursor_positions[step]
                 horizontal = min(1, max(-1, (px - x_base - eye_x * zoom) / (.66 * display_w)))
-                vertical = min(1, max(-1, (py - 12 - eye_y * zoom) / (.55 * display_h)))
-                look = (.054 + .51 * horizontal, .176 - (.51 if vertical > 0 else .45) * vertical)
+                vertical = min(1, max(-1, (py - y_base - eye_y * zoom) / (.55 * display_h)))
+                look = gaze_at(horizontal, vertical, neutral)
             pet = draw_pupils(pet, masks[first + index], look)
-            origin = (x_base, 12)
+            origin = (x_base, y_base)
             size = (display_w, display_h)
+            if name == "Walk":
+                offset = round(step * walk_travel / count)
+                origin = (x_base + (offset if reverse else -offset), y_base)
             if name == "Depart":
                 progress = index / (count - 1)
                 travel = smooth((progress - .23) / .77)
@@ -195,6 +209,11 @@ def main():
             delays.append(hold or delay)
 
     add("Idle", "端坐待机", "Sitting", hold=850)
+    if walk_travel:
+        count = clips["Walk"][1]
+        two_cycles = [step % count for step in range(2 * count + 1)]
+        add("Walk", "原寸散步 · 向左", "1× walk left", two_cycles, zoom=1)
+        add("Walk", "原寸散步 · 向右", "1× walk right", two_cycles, reverse=True, zoom=1)
     add("Idle", "眼睛跟随鼠标", "Following the cursor", [0, 0, 0], hold=530,
         cursor_positions=[(316, 68), (548, 65), (540, 236)])
     add("Blink", "眨眼时继续跟随", "Tracking through a blink", cursor_positions=[(540, 68)] * clips["Blink"][1])
