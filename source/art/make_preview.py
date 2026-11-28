@@ -136,6 +136,7 @@ def main():
     width, height = int(width), int(height)
     neutral = tuple(map(float, header[5:7])) if len(header) >= 7 else LEGACY_NEUTRAL_GAZE
     walk_travel = int(header[7]) if len(header) >= 8 else 0
+    depth_ground = float(header[8]) if len(header) >= 9 else None
     clips, frames, masks = {}, [], []
     for name, *fields in (line.split(",") for line in entries):
         if name == "@frame":
@@ -166,7 +167,7 @@ def main():
                 ruler.line((x, y, x, y + (5 if (x - left) % 32 == 0 else 3)), fill="#e1ecbc")
             x_base += -walk_travel if reverse else walk_travel
         for step, index in enumerate(sequence):
-            x, y, w, h, dx, dy, _, _ = frames[first + index]
+            x, y, w, h, dx, dy, _, _, *depth = frames[first + index]
             pet = Image.new("RGBA", (width, height))
             pet.paste(atlas.crop((x, y, x + w, y + h)), (dx, dy))
             look = neutral
@@ -181,17 +182,21 @@ def main():
             if name == "Walk":
                 offset = round(step * walk_travel / count)
                 origin = (x_base + (offset if reverse else -offset), y_base)
-            if name == "Depart":
-                progress = index / (count - 1)
-                travel = smooth((progress - .23) / .77)
-                factor = 1 - .73 * travel
+            if depth or name == "Depart":
+                if depth:
+                    factor, offset_x, offset_y = (value / 10000 for value in depth[:3])
+                    opacity = depth[3] / 255
+                else:
+                    progress = index / (count - 1)
+                    travel = smooth((progress - .23) / .77)
+                    factor, offset_x, offset_y = 1 - .73 * travel, -.27 * travel, -.39 * travel
+                    opacity = 1 - smooth((progress - .76) / .24)
                 logical = (round(width * factor), round(height * factor))
                 size = (logical[0] * zoom, logical[1] * zoom)
-                x_pos = x_base + (display_w - size[0]) / 2 - display_w * .27 * travel
-                foot = planted * zoom
-                y_pos = 12 + foot * (1 - logical[1] / height) - display_h * .39 * travel
-                origin = (round(x_pos), round(y_pos))
-                opacity = 1 - smooth((progress - .76) / .24)
+                pivot = depth_ground if depth_ground is not None else planted
+                x_pos = (display_w - size[0]) // 2 + round((-1 if reverse else 1) * display_w * offset_x)
+                y_pos = round((display_h - size[1]) * pivot / height + display_h * offset_y)
+                origin = (x_base + x_pos, y_base + y_pos)
                 pet.putalpha(pet.getchannel("A").point(lambda alpha: round(alpha * opacity)))
                 pet = pet.resize(logical, Image.Resampling.BILINEAR)
             pet = pet.resize(size, Image.Resampling.NEAREST)
@@ -227,7 +232,10 @@ def main():
     add("PawPrints", "留下爪印", "Paw prints")
     add("Rest", "趴一会儿", "Resting", hold=850)
     add("Depart", "转身走远", "Walking away")
-    add("Depart", "从远处跑回来", "Coming back", list(reversed(range(clips["Depart"][1]))))
+    if "Arrive" in clips:
+        add("Arrive", "面向镜头跑回来", "Running back face first")
+    else:
+        add("Depart", "从远处跑回来", "Coming back", list(reversed(range(clips["Depart"][1]))))
     add("Settle", "趴下打盹", "Settling down", reverse=True)
     add("Sleep", "趴下打盹", "Napping", [0] * 20, reverse=True)
     color_sample = Image.new("RGB", (WIDTH, HEIGHT * 8))

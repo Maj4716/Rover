@@ -536,7 +536,7 @@ namespace RoverPet
             Options.Position = Location;
             var feet = new Point(Left + sprite.Left + sprite.Width / 2, Top + groundOffset);
             Screen screen = Screen.FromPoint(new Point(feet.X, feet.Y - 1));
-            Options.Placement = SavedPlacement.Capture(Native.MonitorId(screen.DeviceName), screen.WorkingArea, feet);
+            Options.Placement = SavedPlacement.Capture(Native.MonitorId(screen.DeviceName), screen.WorkingArea, feet, docked);
             Options.Save();
         }
 

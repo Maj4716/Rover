@@ -12,8 +12,9 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from gaze import NEUTRAL_GAZE
-from motion_design import (PIXELS_PER_UNIT, SIT_YAW, WALK_DELAY, WALK_FRAMES, WALK_STRIDE, WALK_TRAVEL, WALK_YAW,
-                           limb_phases, paw_step)
+from motion_design import (DEPTH_GROUND, DEPTH_SHRINK, DEPTH_X, DEPTH_Y, PIXELS_PER_UNIT, SIT_YAW, STANCE, WALK_DELAY,
+                           WALK_FRAMES, WALK_STRIDE, WALK_TRAVEL, WALK_YAW, depth_cycle, depth_pose, depth_scale_at,
+                           ease, limb_phases, paw_step)
 from render_surfaces import BOX, CURVE, EAR_SHAPE, ELLIPSOID, FUR, TONGUE, PART_PLAIN, PART_HEAD, PART_NECK, raster
 
 
@@ -24,12 +25,13 @@ FRAME_MS = 100
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 STATES = {
     "Idle": 1, "Blink": 7, "Wink": 7, "EarFlick": 8, "Tilt": 10,
-    "Look": 23, "LookBehind": 18, "Paw": 18, "Wag": 20, "Bark": 11, "Lick": 14,
+    "Look": 23, "LookBehind": 18, "Paw": 18, "Wag": 20, "Bark": 11, "Lick": 18,
     "Sniff": 30, "HighSniff": 29, "PawPrints": 21, "Scratch": 24, "Read": 47, "Treat": 22,
     "Stand": 9, "Walk": WALK_FRAMES, "LieDown": 14, "Rest": 1, "RestBlink": 7,
-    "Settle": 15, "Drowse": 9, "Sleep": 1, "Depart": 30,
+    "Settle": 15, "Drowse": 9, "Sleep": 1, "Depart": 30, "Arrive": 26,
 }
 LOOPS = {"Walk"}
+DEPTH_STATES = {"Depart", "Arrive"}
 LIVE_EYES = {"Idle", "Blink", "Wink", "EarFlick", "Tilt", "Rest", "RestBlink"}
 BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]])
 ORDERED = np.tile(BAYER - 7.5, (HEIGHT // 4, WIDTH // 4))
@@ -84,11 +86,6 @@ def along(start, end):
 
 def mix(a, b, weight):
     return a + (b - a) * weight
-
-
-def ease(value):
-    value = min(max(value, 0), 1)
-    return value * value * (3 - 2 * value)
 
 
 def cue(time, start, full, hold, end):
@@ -184,11 +181,16 @@ def make_face(scene, center, axes, scale, swing, pant, lick, flick, folded_ears,
     skin(0, -.082, .370, (.336, .173, .249), MUZZLE, .137, -.124)
     skin(0, -.176 - .074 * pant, .328, (.292, .105, .217), MUZZLE, .112, .09 * pant)
     scene.ell(at(0, .030, .602), scale * vec(.172, .102, .140), NOSE, axes @ rx(.237))
-    if lick > .025 or pant > .54:
-        extension = max(lick, ease((pant - .54) / .44))
-        scene.primitive(at(-.012, -.246 - .029 * extension + .503 * lick, .575 + .240 * lick),
-                        scale * vec(.095 + .058 * extension + .033 * lick,
-                                    .056 + .061 * extension + .087 * lick, .058),
+    if lick > .025:
+        root = at(0, -.290, .522)
+        curl = at(-.010, -.270 + .072 * lick, .603 + .158 * lick)
+        tip = at(-.013, -.258 + .408 * lick, .640 + .184 * lick)
+        scene.limb(root, curl, scale * (.098 + .033 * lick), scale * .065, TONGUE_PINK, 0., 1.52, TONGUE)
+        scene.limb(curl, tip, scale * (.109 + .041 * lick), scale * .060, TONGUE_PINK, 0., 1.33, TONGUE)
+    elif pant > .54:
+        extension = ease((pant - .54) / .44)
+        scene.primitive(at(-.012, -.246 - .029 * extension, .575),
+                        scale * vec(.095 + .058 * extension, .056 + .061 * extension, .058),
                         TONGUE_PINK, axes @ rx(-.21) @ rz(-.08), TONGUE)
 
     for side in (-1, 1):
@@ -209,7 +211,7 @@ def make_face(scene, center, axes, scale, swing, pant, lick, flick, folded_ears,
 
 
 def add_book(scene, center, scale, leaf):
-    tilt = rx(-.95) @ ry(-.25) @ rz(.13)
+    tilt = rx(-.77) @ ry(-.25) @ rz(.13)
     scene.box(center, (.041 * scale, .064 * scale, .277 * scale), SPINE, tilt)
     for side in (-1, 1):
         angle = .318 * side
@@ -240,6 +242,29 @@ def pose_amount(state, name, time, full, hold, end=1., start=0.):
     return cue(time, start, full, hold, end) if state == name else 0.
 
 
+def depth_paw(scene, point, state, perspective, cycle, phase, stride, floor_y):
+    """Keep each support point in screen coordinates while the sprite scales."""
+    world = scene.root @ point
+    height = floor_y - DEPTH_GROUND
+    fixed = np.array((PIXELS_PER_UNIT * world[0], height - PIXELS_PER_UNIT * (VIEW_Y @ world)))
+    path = np.array((DEPTH_X * WIDTH, DEPTH_Y * HEIGHT))
+    step = phase % 1
+    anchor_cycle = cycle - step + STANCE / 2
+
+    def anchor(at_cycle):
+        scale = depth_scale_at(state, at_cycle)
+        return fixed * scale + path * ((1 - scale) / DEPTH_SHRINK)
+
+    grounded = anchor(anchor_cycle)
+    swing, lift = paw_step(step, 1., .23)
+    if step >= STANCE:
+        grounded = mix(grounded, anchor(anchor_cycle + 1), swing + .5)
+    local = (grounded - (perspective.x * WIDTH, perspective.y * HEIGHT)) / perspective.scale
+    z = ((height - local[1]) / PIXELS_PER_UNIT - VIEW_Y[1] * world[1]) / VIEW_Y[2]
+    target = scene.root.T @ vec(local[0] / PIXELS_PER_UNIT, world[1] + lift, z)
+    return mix(point, target, stride)
+
+
 def compose(state, time, live_eyes=False):
     blink = pose_amount(state, "Blink", time, .358, .51, .84, .14)
     wink = pose_amount(state, "Wink", time, .30, .63, .91, .09)
@@ -249,7 +274,8 @@ def compose(state, time, live_eyes=False):
     wag = pose_amount(state, "Wag", time, .22, .74)
     bow = pose_amount(state, "Wag", time, .28, .64, .93)
     bark = pose_amount(state, "Bark", time, .31, .48, .86, .12)
-    lick = pose_amount(state, "Lick", time, .36, .56, .89, .10)
+    lick_mouth = pose_amount(state, "Lick", time, .34, .65, .84, .22)
+    lick = pose_amount(state, "Lick", time, .46, .57, .78, .30)
     sniff = pose_amount(state, "Sniff", time, .27, .77, .95, .072)
     high_sniff = pose_amount(state, "HighSniff", time, .26, .74, .94, .073)
     tracks = pose_amount(state, "PawPrints", time, .26, .63, .94, .08)
@@ -268,20 +294,34 @@ def compose(state, time, live_eyes=False):
     stand = ease(time) if state == "Stand" else float(state == "Walk")
     if state in ("Sniff", "HighSniff"):
         stand = cue(time, 0, .17, .85, 1)
+    elif state == "Lick":
+        stand = cue(time, 0., .26, .77, 1.)
     elif state == "Wag":
         stand = .86 * wag
     depart_turn = ease((time - .11) / .28) if state == "Depart" else 0.
-    walk_out = max(0., (time - .25) / .75) if state == "Depart" else 0.
+    approach = 1 - ease((time - .67) / .33) if state == "Arrive" else 0.
     if state == "Depart":
         stand = ease(time / .23)
-    gait = 2 * pi * time if state == "Walk" else 7 * pi * walk_out
+    elif state == "Arrive":
+        stand = approach
+    perspective = depth_pose(state, time) if state in DEPTH_STATES else None
+    cycle = depth_cycle(state, perspective.scale) if perspective else time if state == "Walk" else 0.
+    gait = 2 * pi * cycle
     crossing_desktop = state in ("Walk", "Stand")
-    stepping = crossing_desktop or state == "Depart"
-    stride = (ease(walk_out / .18) if state == "Depart" else stand) if stepping else 0.
+    stride = stand if crossing_desktop else 0.
+    if state == "Depart":
+        stride = ease((time - .24) / .14)
+    elif state == "Arrive":
+        stride = 1 - ease((time - .63) / .17)
+    floor_y = GROUND + (3 * stand if crossing_desktop else 0)
 
     # One shared skeleton keeps the low, planted sit continuous with the walks.
-    side_on = stand if stepping else 0.
-    yaw = mix(SIT_YAW, WALK_YAW, side_on) - .39 * rest + .10 * greet + .07 * scratch
+    side_on = stand if crossing_desktop or state == "Depart" else 0.
+    yaw = mix(SIT_YAW, WALK_YAW, side_on) - .10 * rest + .10 * greet + .07 * scratch
+    if state == "Lick":
+        yaw = mix(yaw, -.12, stand)
+    elif state == "Arrive":
+        yaw = mix(yaw, .16, approach)
     yaw = mix(yaw, -2.71, depart_turn)
     scene = Scene(yaw)
     hip = mix(vec(-.017, .350, -.322), vec(0, .862, -.458), stand)
@@ -289,7 +329,7 @@ def compose(state, time, live_eyes=False):
     shoulder = mix(vec(0, .868, .295), vec(0, .844, .356), stand)
     shoulder = mix(shoulder, vec(0, .468, .555), max(sniff, .86 * bow))
     shoulder = mix(shoulder, vec(0, .269, .432), rest)
-    if stepping:
+    if stride:
         hip[1] += .018 * cos(2 * gait) * stride
         shoulder[1] += .023 * cos(2 * gait + .9) * stride
     shoulder[1] += .028 * bark
@@ -302,22 +342,24 @@ def compose(state, time, live_eyes=False):
     head = mix(head, mix(vec(-.020, .942, .702), vec(-.025, .421, .790), sleep), rest)
     head += vec(.037 * greet + .046 * scratch, -.048 * read - .190 * treat + .047 * look_up + .047 * bark,
                 .029 * wag + .060 * treat + .040 * lick)
+    head[2] += .072 * approach
     pitch = .027 + .045 * stand + .540 * sniff + .607 * high_sniff + .216 * read + .31 * treat
     pitch += .029 * page_turn + .107 * treat * sin(17 * pi * time) - .115 * greet - .228 * look_up
     pitch += .164 * sleep - .154 * bark - .103 * lick + .081 * tracks + .034 * bow
     head_yaw = .297 + .190 * stand + .119 * sniff + .190 * rest + .144 * wag
     head_yaw += .085 * scratch + read * (-.198 + .045 * sin(6 * pi * time)) - .56 * look + .108 * look_up + 1.15 * behind
+    head_yaw = mix(head_yaw, -yaw, stand if state == "Lick" else approach)
     head_yaw = mix(head_yaw, .06, depart_turn)
     roll = -.017 + .116 * greet - .202 * scratch + .194 * tilt - .084 * look_up - .106 * sleep
     head_axes = ry(head_yaw) @ rx(pitch) @ rz(roll)
-    head_scale = HEAD_SCALE * (1 - .078 * stand) * (1 - .146 * depart_turn)
+    head_scale = HEAD_SCALE * (1 - .078 * stand) * (1 - .182 * depart_turn)
 
     # A thin taper falls toward the paws in the sit and points upward in a bow.
     tail_start = hip + vec(0, -.050 + .104 * stand + .034 * rest, -.233)
     waggle = .342 * wag * sin(10 * pi * time) + .148 * scratch * sin(12 * pi * time)
     waggle += .090 * read * sin(4 * pi * time) + .115 * stride * sin(gait) - .640 * depart_turn
     tail_rise = .51 * stand - .10 * high_sniff + .106 * bow + .17 * sniff + .170 * depart_turn
-    tail_length = 1 - .35 * stand - .13 * sniff
+    tail_length = 1 - .55 * stand - .13 * sniff - .35 * rest
     lateral = 1 - .22 * stand - .19 * sniff
     tail = [tail_start, tail_start + vec(.065 * lateral + waggle * .14, -.113 + .24 * tail_rise + .027 * rest, -.183 * tail_length),
             tail_start + vec(.151 * lateral + waggle * .36, -.211 + .48 * tail_rise + .053 * rest, -.374 * tail_length),
@@ -343,28 +385,24 @@ def compose(state, time, live_eyes=False):
     scene.ell(tag + neck_axes @ vec(0, .061, -.013), (.023, .032, .016), BRASS, neck_axes)
     scene.ell(tag, (.065, .065, .024), TAG, neck_axes @ ry(-.13))
 
-    volume = vec(-.085 * read, .184 + .527 * read + .033 * page_turn, .936 + .115 * read)
+    volume = vec(-.30 * read, .184 + .70 * read + .033 * page_turn, .936 + .05 * read)
     grip = ease(read / .63)
     contact = []
     for side in (-1, 1):
+        phase, fore_phase = limb_phases(cycle, side)
+        shift = lift = fore_shift = fore_lift = 0.
         if crossing_desktop:
-            phase, fore_phase = limb_phases(time if state == "Walk" else 0., side)
             shift, lift = paw_step(phase, WALK_STRIDE * stride, .165 * stride)
             fore_shift, fore_lift = paw_step(fore_phase, WALK_STRIDE * stride, .165 * stride)
             # Offset the camera tilt so planted paws also hold their screen height.
             lift += .23 * cos(yaw) * shift
             fore_lift += .23 * cos(yaw) * fore_shift
-        else:
-            phase = gait + (pi if side == -1 else 0)
-            fore_phase = phase + pi + .29
-            shift = .266 * cos(phase) * stride
-            lift = .225 * max(0, sin(phase)) * stride
-            fore_shift = .266 * cos(fore_phase) * stride
-            fore_lift = .225 * max(0, sin(fore_phase)) * stride
         hip_width = (.151 if side < 0 else .116 - .022 * seated) * (1 - .30 * depart_turn)
         haunch = hip + vec(side * hip_width, .049, -.005)
         seated_rear = vec(-.466, .076, .265) if side < 0 else vec(.149, .085, -.158)
         rear = mix(seated_rear, vec(side * (.198 - .031 * depart_turn), .093 + lift, -.450 + shift), stand)
+        if perspective and stride:
+            rear = depth_paw(scene, rear, state, perspective, cycle, phase, stride, floor_y)
         rear = mix(rear, vec(side * .230, .085, -.297), rest)
         knee = mix(haunch + vec(side * (.106 if side < 0 else .022), -.105, .151 if side < 0 else .104),
                    haunch + vec(side * .051, -.307, .145), stand)
@@ -382,6 +420,8 @@ def compose(state, time, live_eyes=False):
         upper = shoulder + vec(side * .149, -.039, .060)
         front = mix(vec(side * .171, .090, .712 - .057 * side),
                     vec(side * (.179 - .015 * depart_turn), .092 + fore_lift, .494 + fore_shift), stand)
+        if perspective and stride:
+            front = depth_paw(scene, front, state, perspective, cycle, fore_phase, stride, floor_y)
         front = mix(front, vec(side * .252, .090, .941 - .022 * side), max(sniff, .77 * bow))
         front = mix(front, vec(side * .217, .078, 1.232 - side * .076), rest)
         flip = float(side < 0) * page_turn
@@ -400,7 +440,7 @@ def compose(state, time, live_eyes=False):
 
     if read > .024:
         leaf = ease((time - .423) / .174)
-        add_book(scene, volume, 1.146 * read ** .45, leaf)
+        add_book(scene, volume, read ** .45, leaf)
     if treat > .023:
         add_bone(scene, vec(0, .150 + .765 * treat, 1.152), treat ** .35)
 
@@ -414,12 +454,11 @@ def compose(state, time, live_eyes=False):
     gaze_x = NEUTRAL_GAZE[0] - .40 * eye_lead + .269 * behind + read * (-.473 + .047 * sin(6 * pi * time)) - .099 * tracks
     gaze_y = NEUTRAL_GAZE[1] + .563 * look_up - .385 * read - .518 * sniff - .500 * high_sniff - .287 * treat
     gaze_y += .09 * greet - .32 * tracks
-    pant = max(wag * (.26 + .74 * cue(time, .21, .38, .65, .87)), greet * .18, treat * .41, bark * .49, lick * .81)
+    pant = max(wag * (.26 + .74 * cue(time, .21, .38, .65, .87)), greet * .18, treat * .41, bark * .49, lick_mouth * .92)
     expression = np.array([blink, gaze_x, gaze_y, .08 + .87 * max(wag, greet), pant, wink])
     make_face(scene, head, head_axes, head_scale, ears, pant, lick, .58 * flick * sin(5 * pi * time),
               max(sleep, .48 * sniff), depart_turn, max(sniff, high_sniff))
 
-    floor_y = GROUND + (3 * stand if crossing_desktop else 0)
     rgba, eyes = scene.render(head, head_axes, head_scale, band, neck_axes, expression, live_eyes, floor_y)
     bias = (ORDERED / 4.4).repeat(STORAGE_SCALE, axis=0).repeat(STORAGE_SCALE, axis=1)
     steps = np.array([6, 6, 5])
@@ -607,9 +646,12 @@ def main():
     planted = alpha_bottom(warmup) / STORAGE_SCALE
     ex, ey = eye_anchor(frames[0][2])
     gaze_x, gaze_y = NEUTRAL_GAZE
-    manifest.insert(0, f"{WIDTH},{HEIGHT},{planted:g},{ex:.3f},{ey:.3f},{gaze_x:g},{gaze_y:g},{WALK_TRAVEL}")
-    for position, (smooth, retro, _) in zip(pack_frames(frames), frames):
+    manifest.insert(0, f"{WIDTH},{HEIGHT},{planted:g},{ex:.3f},{ey:.3f},{gaze_x:g},{gaze_y:g},{WALK_TRAVEL},{DEPTH_GROUND}")
+    for position, (smooth, retro, _), (state, time) in zip(pack_frames(frames), frames, schedule):
         fields = (*position, alpha_bottom(retro), alpha_bottom(smooth))
+        if state in DEPTH_STATES:
+            scale, x, y, opacity = depth_pose(state, time)
+            fields += (round(scale * 10000), round(x * 10000), round(y * 10000), round(opacity * 255))
         manifest.append("@frame," + ",".join(map(str, fields)))
     with (ASSETS / "rover.eyes").open("wb") as eye_file:
         for scale in (1, STORAGE_SCALE):

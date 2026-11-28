@@ -245,8 +245,8 @@ def eye_color(x, y, z, eye_depth, expression, red, green, blue, live_eyes):
     blink, gaze_x, gaze_y, _, _, wink = expression
     side = 1 if x >= 0 else -1
     blink = max(blink, wink if side == 1 else 0.)
-    eye_y = (y - .236 + side * .010) / .142
-    width = .145 * (1 - clamp(-side * eye_depth * .37, 0., .116))
+    eye_y = (y - .236 + side * .010) / (.142 * .95)
+    width = .145 * .95 * (1 - clamp(-side * eye_depth * .37, 0., .116))
     eye_x = (x - side * .153 - side * .020 * (z - .360)) / width
     oval = eye_x * eye_x + eye_y * eye_y
     front = clamp((z - .161) / .083, 0., 1.)

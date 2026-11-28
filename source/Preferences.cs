@@ -11,23 +11,26 @@ namespace RoverPet
         public readonly string Display;
         public readonly double X;
         public readonly double Y;
+        public readonly bool Docked;
 
-        public SavedPlacement(string display, double x, double y)
+        public SavedPlacement(string display, double x, double y, bool docked)
         {
             Display = display;
             X = x;
             Y = y;
+            Docked = docked;
         }
 
-        public static SavedPlacement Capture(string display, Rectangle work, Point feet)
+        public static SavedPlacement Capture(string display, Rectangle work, Point feet, bool docked)
         {
             return new SavedPlacement(display, Fraction(feet.X - work.Left, work.Width),
-                Fraction(feet.Y - work.Top, work.Height));
+                Fraction(feet.Y - work.Top, work.Height), docked || feet.Y == work.Bottom);
         }
 
         public Point Restore(Rectangle work)
         {
-            return new Point(work.Left + (int)Math.Round(X * work.Width), work.Top + (int)Math.Round(Y * work.Height));
+            int y = Docked ? work.Bottom : work.Top + (int)Math.Round(Y * work.Height);
+            return new Point(work.Left + (int)Math.Round(X * work.Width), y);
         }
 
         private static double Fraction(int position, int size)
@@ -114,7 +117,7 @@ namespace RoverPet
             double anchorX, anchorY;
             if (entries.TryGetValue("Display", out display) && !String.IsNullOrWhiteSpace(display)
                 && ReadFraction(entries, "AnchorX", out anchorX) && ReadFraction(entries, "AnchorY", out anchorY))
-                Placement = new SavedPlacement(display, anchorX, anchorY);
+                Placement = new SavedPlacement(display, anchorX, anchorY, ReadFlag(entries, "Docked", anchorY == 1));
             StayOnTop = ReadFlag(entries, "StayOnTop", StayOnTop);
             AutoPlay = ReadFlag(entries, "AutoPlay", AutoPlay);
             Roam = ReadFlag(entries, "Roam", Roam);
@@ -171,6 +174,7 @@ namespace RoverPet
                 lines.Add("Display=" + Placement.Display);
                 lines.Add("AnchorX=" + Placement.X.ToString("R", CultureInfo.InvariantCulture));
                 lines.Add("AnchorY=" + Placement.Y.ToString("R", CultureInfo.InvariantCulture));
+                lines.Add("Docked=" + Placement.Docked);
             }
             try
             {

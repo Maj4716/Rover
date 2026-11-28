@@ -54,7 +54,8 @@ namespace RoverPet
 
         public bool IsNapping { get { return motion == "Settle" || motion == "Drowse" || motion == "Sleep"; } }
         public bool IsResting { get { return motion == "LieDown" || motion == "Rest" || motion == "RestBlink"; } }
-        public bool IsLeaving { get { return motion == "Depart"; } }
+        public bool IsLeaving { get { return motion == "Depart" || motion == "LeaveDuringArrival"; } }
+        private bool IsEntering { get { return motion == "Arrive" || motion == "TurnBack"; } }
         private bool IsWalking { get { return motion == "Stand" || motion == "Walk" || motion == "SitDown"; } }
         private bool IsWaking { get { return motion == "Wake" || motion == "WakeRest" || motion == "WakeDrowse"; } }
         private bool CanReturnToIdle
@@ -63,7 +64,7 @@ namespace RoverPet
             {
                 return !IsWalking && !IsWaking && !IsNapping && !IsResting
                     && motion != "Idle" && motion != "TapBlink" && motion != "ReturnToIdle"
-                    && motion != "Depart" && motion != "Arrive";
+                    && !IsLeaving && !IsEntering;
             }
         }
 
@@ -76,7 +77,9 @@ namespace RoverPet
                 case "WakeRest": source = "LieDown"; break;
                 case "WakeDrowse": source = "Drowse"; break;
                 case "SitDown": source = "Stand"; break;
-                case "Arrive": source = "Depart"; break;
+                case "TurnBack": source = "Depart"; break;
+                case "LeaveDuringArrival": source = "Arrive"; break;
+                case "Arrive": if (!art.HasClip("Arrive")) source = "Depart"; break;
                 case "TapBlink": source = "Blink"; break;
             }
             reversed = source != state && state != "TapBlink";
@@ -195,6 +198,7 @@ namespace RoverPet
                     Begin("WakeRest", now);
                     break;
                 case "Depart":
+                case "LeaveDuringArrival":
                     if (held || clickDeadline != 0)
                     {
                         ReturnFromDeparture(now);
@@ -300,30 +304,36 @@ namespace RoverPet
         private void RenderFrame(long now)
         {
             int frame = ClipFrame(now);
+            int atlasFrame = clip.First + frame;
             Rectangle target = sprite;
             byte opacity = 255;
             string line = Options.Bubbles && now < bubbleEnds ? bubble : null;
-            if (motion == "Depart" || motion == "Arrive")
+            if (IsLeaving || IsEntering)
             {
-                double progress = (double)frame / (clip.Count - 1);
-                double travel = Smooth((progress - .23) / .77);
-                double scale = 1 - .73 * travel;
+                DepthFrame depth = art.DepthAt(atlasFrame) ?? LegacyDepth(frame);
                 int block = Options.RetroPixels ? sprite.Width / art.SpriteSize.Width : 1;
-                var size = new Size((int)Math.Round(sprite.Width * scale / block) * block,
-                                    (int)Math.Round(sprite.Height * scale / block) * block);
-                int x = sprite.Left + (sprite.Width - size.Width) / 2 + (int)Math.Round((facingRight ? 1 : -1) * sprite.Width * .27 * travel);
-                int y = groundOffset - (int)Math.Round(sprite.Height * .39 * travel + art.GroundY * size.Height / art.SpriteSize.Height);
+                var size = new Size((int)Math.Round(sprite.Width * depth.Scale / block) * block,
+                                    (int)Math.Round(sprite.Height * depth.Scale / block) * block);
+                int x = sprite.Left + (sprite.Width - size.Width) / 2 + (int)Math.Round((facingRight ? -1 : 1) * sprite.Width * depth.X);
+                int y = sprite.Top + (int)Math.Round((sprite.Height - size.Height) * art.DepthGround / art.SpriteSize.Height + sprite.Height * depth.Y);
                 target = new Rectangle(new Point(x, y), size);
-                opacity = (byte)Math.Round(255 * (1 - Smooth((progress - .76) / .24)));
-                if (motion == "Depart")
+                opacity = depth.Opacity;
+                if (IsLeaving)
                     line = null;
             }
-            int atlasFrame = clip.First + frame;
-            if (docked && motion != "Depart" && motion != "Arrive")
+            if (docked && !IsLeaving && !IsEntering)
                 target.Offset(0, -Math.Max(0, art.VisibleBottom(atlasFrame, target) - groundOffset));
             int dreams = motion == "Sleep" ? (int)((now - began) / 100 % 30) : -1;
             PointF eyes = UpdateGaze(now, target, atlasFrame, Cursor.Position);
             PresentFrame(atlasFrame, target, opacity, line, dreams, art.HasLiveEyes(atlasFrame) ? eyes : PointF.Empty);
+        }
+
+        private DepthFrame LegacyDepth(int frame)
+        {
+            double progress = (double)frame / Math.Max(1, clip.Count - 1);
+            double travel = Smooth((progress - .23) / .77);
+            return new DepthFrame(1 - .73 * travel, -.27 * travel, -.39 * travel,
+                (byte)Math.Round(255 * (1 - Smooth((progress - .76) / .24))));
         }
 
         private static double Smooth(double amount)
@@ -429,7 +439,7 @@ namespace RoverPet
             var request = new PendingAction(action, line);
             if (direct) clickRequest = request;
             else menuRequest = request;
-            bool wait = IsWaking || motion == "Arrive" || (IsResting && motion != "Rest" && action == "Settle");
+            bool wait = IsWaking || IsEntering || (IsResting && motion != "Rest" && action == "Settle");
             if (!wait)
             {
                 if (IsNapping || (IsResting && action != "Settle"))
@@ -537,13 +547,16 @@ namespace RoverPet
         {
             if (!Visible || IsLeaving)
                 ShowPet();
-            else if (motion == "Arrive")
+            else if (IsEntering)
             {
                 clickRequest = null;
                 menuRequest = null;
                 clickDeadline = 0;
                 SavePosition();
-                ContinueAtSameFrame("Depart", clock.ElapsedMilliseconds);
+                string leaving = motion == "Arrive" && art.HasClip("Arrive") ? "LeaveDuringArrival" : "Depart";
+                long now = clock.ElapsedMilliseconds;
+                ContinueAtSameFrame(leaving, now);
+                RenderFrame(now);
             }
             else
                 Act("Depart", null);
@@ -572,7 +585,7 @@ namespace RoverPet
         private void ReturnFromDeparture(long now)
         {
             if (IsLeaving)
-                ContinueAtSameFrame("Arrive", now, Math.Max(1, clip.FrameDelay * 3 / 5));
+                ContinueAtSameFrame(motion == "Depart" ? "TurnBack" : "Arrive", now, Math.Max(1, clip.FrameDelay * 3 / 5));
         }
     }
 }

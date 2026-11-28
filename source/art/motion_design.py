@@ -1,6 +1,7 @@
-"""Horizontal gait shared by the sprite renderer and the atlas timing."""
+"""Gait and perspective shared by the renderer and the atlas timing."""
 
-from math import cos, pi, sin
+from math import cos, exp, log, pi, sin
+from typing import NamedTuple
 
 
 PIXELS_PER_UNIT = 36
@@ -8,6 +9,40 @@ SIT_YAW, WALK_YAW = -.55, -.97
 WALK_FRAMES, WALK_DELAY, WALK_TRAVEL = 16, 50, 32
 STANCE = .625
 WALK_STRIDE = WALK_TRAVEL * STANCE / (abs(sin(WALK_YAW)) * PIXELS_PER_UNIT)
+DEPTH_GROUND = 89
+DEPTH_SHRINK = .73
+DEPTH_X, DEPTH_Y = -.24, -.30
+DEPTH_CYCLES = 4.6
+DEPTH_LOG_SCALE = log(1 - DEPTH_SHRINK)
+
+
+class Perspective(NamedTuple):
+    scale: float
+    x: float
+    y: float
+    opacity: float
+
+
+def ease(value):
+    value = min(max(value, 0), 1)
+    return value * value * (3 - 2 * value)
+
+
+def depth_pose(state, time):
+    distance = 1 - time if state == "Arrive" else time
+    travel = ease((distance - .23) / .77)
+    opacity = 1 - ease((distance - .76) / .24)
+    return Perspective(1 - DEPTH_SHRINK * travel, DEPTH_X * travel, DEPTH_Y * travel, opacity)
+
+
+def depth_cycle(state, scale):
+    distance = log(scale) / DEPTH_LOG_SCALE
+    return DEPTH_CYCLES * (1 - distance if state == "Arrive" else distance)
+
+
+def depth_scale_at(state, cycle):
+    distance = cycle / DEPTH_CYCLES
+    return exp(DEPTH_LOG_SCALE * (1 - distance if state == "Arrive" else distance))
 
 
 def limb_phases(cycle, side):

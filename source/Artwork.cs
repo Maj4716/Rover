@@ -26,6 +26,22 @@ namespace RoverPet
         public int Duration { get { return Count * FrameDelay; } }
     }
 
+    internal struct DepthFrame
+    {
+        public readonly double Scale;
+        public readonly double X;
+        public readonly double Y;
+        public readonly byte Opacity;
+
+        public DepthFrame(double scale, double x, double y, byte opacity)
+        {
+            Scale = scale;
+            X = x;
+            Y = y;
+            Opacity = opacity;
+        }
+    }
+
     internal sealed class Artwork : IDisposable
     {
         private sealed class Frame
@@ -33,12 +49,16 @@ namespace RoverPet
             public readonly Rectangle Source;
             public readonly Point Offset;
             public readonly int[] Bottom;
+            public readonly DepthFrame? Depth;
 
             public Frame(string[] entry)
             {
                 Source = new Rectangle(Number(entry[1]), Number(entry[2]), Number(entry[3]), Number(entry[4]));
                 Offset = new Point(Number(entry[5]), Number(entry[6]));
                 Bottom = new[] { Number(entry[7]), Number(entry[8]) };
+                if (entry.Length >= 13)
+                    Depth = new DepthFrame(Number(entry[9]) / 10000.0, Number(entry[10]) / 10000.0,
+                        Number(entry[11]) / 10000.0, (byte)Number(entry[12]));
             }
         }
 
@@ -55,6 +75,7 @@ namespace RoverPet
         public readonly Icon Icon;
         internal readonly PointF NeutralGaze;
         internal readonly int WalkTravel;
+        private readonly float? depthGround;
         private const double PupilRadius = .535;
         private const double PupilTravel = .399;
 
@@ -71,6 +92,8 @@ namespace RoverPet
                 NeutralGaze = size.Length >= 7
                     ? new PointF(float.Parse(size[5], CultureInfo.InvariantCulture), float.Parse(size[6], CultureInfo.InvariantCulture))
                     : new PointF(.054f, .176f);
+                if (size.Length >= 9)
+                    depthGround = Number(size[8]);
                 for (string line = csv.ReadLine(); line != null; line = csv.ReadLine())
                 {
                     string[] entry = line.Split(',');
@@ -157,6 +180,10 @@ namespace RoverPet
         {
             return clips[name];
         }
+
+        public bool HasClip(string name) { return clips.ContainsKey(name); }
+        public DepthFrame? DepthAt(int frame) { return frames[frame].Depth; }
+        public float DepthGround { get { return depthGround ?? GroundY; } }
 
         private Rectangle Scaled(Rectangle source)
         {
