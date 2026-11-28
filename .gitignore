@@ -1,0 +1,7 @@
+/review/
+/.worktrees/
+/.qa-*/
+__pycache__/
+*.py[cod]
+*.nbc
+*.nbi
