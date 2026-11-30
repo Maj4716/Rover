@@ -235,7 +235,7 @@ def main():
     add("Wag", "伏低摇尾", "Play bow")
     add("Bark", "扩展动作 · 汪一声", "Bonus bark")
     add("Lick", "舔一下", "Licking")
-    add("PawPrints", "留下爪印", "Paw prints")
+    add("PawPrints", "交替留下爪印", "Alternating paw prints")
     add("Rest", "趴一会儿", "Resting", hold=850)
     add("Depart", "转身走远", "Walking away")
     if "Arrive" in clips:

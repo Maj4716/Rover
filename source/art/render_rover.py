@@ -50,6 +50,10 @@ PAD = (177, 103, 49, .06, 30)
 DARK_PAD = (21, 22, 15, .05, 20)
 PALM_PAD = (0, -.096, -.005)
 PRESS_YAW = -.40
+PAW_PRESSES = {
+    -1: (.05, .20, .29, .46),
+    1: (.50, .65, .74, .91),
+}
 TAG = (245, 239, 224, .17, 28)
 BRASS = (239, 178, 65, .50, 25)
 COVER = (178, 48, 27, .17, 26)
@@ -285,7 +289,7 @@ def stepped_paw(scene, start, target, yaw, phase, lift, floor_y, target_floor):
     return scene.root.T @ foot
 
 
-def draw_hind_leg(scene, hip, bend, paw, radii, gait_pose):
+def draw_hind_leg(scene, hip, bend, paw, radii, gait_pose, walk_pose):
     if not gait_pose:
         scene.swept_limb(hip, bend, paw, radii, .069)
         return
@@ -301,16 +305,21 @@ def draw_hind_leg(scene, hip, bend, paw, radii, gait_pose):
     flex = ease((paw[1] - .133) / .19)
     stifle = hip + vec(0, -.200 + .046 * flex, .267 + .36 * (paw[2] + .50))
     hock = mix(stifle, paw, .63)
-    hock[2] = min(hock[2] - .193 - .055 * flex, paw[2] - .147 - .035 * flex)
+    rear_edge = mix(paw[2], min(stifle[2], paw[2]), walk_pose)
+    hock[2] = min(hock[2] - .193 - .055 * flex, rear_edge - .147 - .035 * flex)
     joint = mix(midpoint, hock, gait_pose)
 
     r0, r1, r2 = radii
     upper_radius, lower_radius = mix(r0, r1, split), mix(r1, r2, split)
-    hock_radius = mix(mix(upper_radius, lower_radius, split), .071, gait_pose)
+    hock_radius = mix(mix(upper_radius, lower_radius, split), mix(.071, .141, walk_pose), gait_pose)
+    stifle_radius = r0 * mix(.82, .92, walk_pose)
+    shin_radius = mix(.053, .131, walk_pose)
+    ankle_radius = mix(.065, .120, walk_pose)
     scene.swept_limb(hip, mix(thigh_midpoint, stifle, gait_pose), joint,
-                     (r0, mix(upper_radius, r0 * .82, gait_pose), hock_radius), .069)
+                     (r0, mix(upper_radius, stifle_radius, gait_pose), hock_radius), .069)
     scene.swept_limb(joint, mix(lower_midpoint, (hock + paw) / 2, gait_pose), paw,
-                     (hock_radius, mix(lower_radius, .053, gait_pose), mix(r2, .065, gait_pose)), .004 + .030 * gait_pose)
+                     (hock_radius, mix(lower_radius, shin_radius, gait_pose), mix(r2, ankle_radius, gait_pose)),
+                     .004 + .030 * gait_pose)
 
 
 def compose(state, time, live_eyes=False):
@@ -327,7 +336,7 @@ def compose(state, time, live_eyes=False):
     hanging_tongue = pose_amount(state, "Lick", time, .28, .32, .40, .20) * (1 - lick)
     sniff = pose_amount(state, "Sniff", time, .27, .77, .95, .072)
     high_sniff = pose_amount(state, "HighSniff", time, .26, .76, .94, .073)
-    tracks = pose_amount(state, "PawPrints", time, .26, .54, .79, .08)
+    printing = pose_amount(state, "PawPrints", time, .20, .74, .98, .05)
     scratch = cue(time, 0., .13, .32, .47) + cue(time, .51, .64, .83, 1.) if state == "Scratch" else 0.
     read = pose_amount(state, "Read", time, .20, .82, 1., .05)
     treat = pose_amount(state, "Treat", time, .28, .63, .94, .08)
@@ -363,7 +372,8 @@ def compose(state, time, live_eyes=False):
     cycle = depth_cycle(state, perspective.scale) if perspective else time if state == "Walk" else 0.
     gait = 2 * pi * cycle
     crossing_desktop = state in ("Walk", "Stand")
-    stride = stand if crossing_desktop else 0.
+    walk_pose = stand if crossing_desktop else 0.
+    stride = walk_pose
     if state == "Depart":
         stride = ease((time - DEPART_TURN_END) / .08)
     elif state == "Arrive":
@@ -381,7 +391,7 @@ def compose(state, time, live_eyes=False):
         yaw = mix(yaw, -.12, stand)
     elif state == "Arrive":
         yaw = mix(yaw, ARRIVE_YAW, arrive_heading)
-    yaw = mix(yaw, PRESS_YAW, tracks)
+    yaw = mix(yaw, PRESS_YAW, printing)
     yaw = mix(yaw, DEPART_YAW, depart_turn)
     scene = Scene(yaw)
     hip = mix(vec(-.017, .350, -.322), vec(0, .862, -.458), stand)
@@ -408,7 +418,7 @@ def compose(state, time, live_eyes=False):
     pitch = .027 + .045 * stand + .540 * sniff + .607 * high_sniff + .216 * read + .04 * treat
     pitch += .029 * page_turn + .030 * treat * sin(17 * pi * time) - .115 * greet - .228 * look_up
     pitch += .415 * collect + .39 * put_back
-    pitch += .164 * sleep - .154 * bark - .103 * lick + .081 * tracks + .034 * bow
+    pitch += .164 * sleep - .154 * bark - .103 * lick + .081 * printing + .034 * bow
     head_yaw = .297 + .190 * stand + .119 * sniff + .190 * rest + .144 * wag
     head_yaw += .160 * scratch + read * (-.198 + .027 * read_wave) - .56 * look + .108 * look_up + 1.15 * behind
     if state == "Lick":
@@ -459,7 +469,7 @@ def compose(state, time, live_eyes=False):
     grip = ease(read / .63)
     contact = []
     print_spots = []
-    gait_pose = stand if crossing_desktop or state in DEPTH_STATES else 0.
+    gait_pose = stand if state in DEPTH_STATES else walk_pose
     for side in (-1, 1):
         phase, fore_phase = limb_phases(cycle, side)
         shift = lift = fore_shift = fore_lift = 0.
@@ -501,11 +511,13 @@ def compose(state, time, live_eyes=False):
             knee = mix(knee, vec(.422, .618, .203), far_scratch)
         rear_radii = (.164, .115, .108) if side < 0 else (.134 - .007 * seated, .100, .104)
         rear_start = haunch + (vec(0, .056, -.074) if side < 0 else vec(0, .029, -.097)) + vec(0, 0, .068 * depart_turn)
-        draw_hind_leg(scene, rear_start, knee, rear + vec(0, .032, -.052), rear_radii, gait_pose)
+        rear_start[2] -= .116 * walk_pose
+        rear_radii = (mix(rear_radii[0], .199 if side < 0 else .183, walk_pose), *rear_radii[1:])
+        draw_hind_leg(scene, rear_start, knee, rear + vec(0, .032, -.052), rear_radii, gait_pose, walk_pose)
         make_paw(scene, rear, rear_axes, size=rear_size, length=rear_length)
         contact.append(rear)
 
-        upper = shoulder + vec(side * .149, -.039, .060)
+        upper = shoulder + vec(side * .149, -.039, .060 - .120 * walk_pose)
         seated_front = vec(side * .171, .090, .712 - .057 * side)
         standing_front = vec(side * (.179 - .015 * stand_turn), .092 + fore_lift, .494 + fore_shift)
         sniff_front = vec(side * .252, .090, .941 - .022 * side)
@@ -527,19 +539,23 @@ def compose(state, time, live_eyes=False):
         hand = vec(side * (.363 - .049 * flip) - .044, volume[1] - .149 + .184 * flip, volume[2] - .056 + .024 * flip)
         wrist = mix(front, hand, grip)
         raised_palm = vec(side * .34, .82, .92)
-        wrist = mix(wrist, raised_palm, tracks)
-        palm_axes = ry(side * (.15 + .18 * grip)) @ rx(-.52 * grip - 1.35 * tracks)
+        start, stamp, hold, end = PAW_PRESSES[side]
+        press = pose_amount(state, "PawPrints", time, stamp, hold, end, start)
+        wrist = mix(wrist, raised_palm, press)
+        palm_axes = ry(side * (.15 + .18 * grip)) @ rx(-.52 * grip - 1.35 * press)
         if side == 1:
             wrist = mix(wrist, vec(.410 + .061 * sin(13 * pi * time), .732 + .048 * sin(12 * pi * time), .831), greet)
-            palm_axes = ry(side * .125) @ rz(-.24 * greet) @ rx(-1.20 * greet - .24 * grip - 1.35 * tracks)
+            palm_axes = ry(side * .125) @ rz(-.24 * greet) @ rx(-1.20 * greet - .24 * grip - 1.35 * press)
         elbow = mix(upper + vec(side * .014, -.282, .050 if side < 0 else .081), (upper + wrist) / 2 + vec(side * .027, -.041, .012),
-                    max(stand, rest, grip, greet, tracks))
-        scene.swept_limb(upper, elbow, wrist + palm_axes @ vec(0, .028, -.040), (.164, .123, .121), .071)
-        make_paw(scene, wrist, palm_axes, (side == 1 and greet > .60) or tracks > .35,
+                    max(stand, rest, grip, greet, press))
+        front_radii = (.164 + .012 * walk_pose, .123 + .009 * walk_pose, .121 + .004 * walk_pose)
+        scene.swept_limb(upper, elbow, wrist + palm_axes @ vec(0, .028, -.040), front_radii, .071)
+        make_paw(scene, wrist, palm_axes, (side == 1 and greet > .60) or press > .35,
                  size=mix(1.15, 1.08, stand), pad_material=DARK_PAD if state == "PawPrints" else PAD)
-        if state == "PawPrints":
+        if state == "PawPrints" and time >= stamp:
             pressed_axes = ry(side * (.15 if side < 0 else .125)) @ rx(-1.35)
-            print_spots.append(ry(PRESS_YAW) @ (raised_palm + pressed_axes @ (1.15 * np.array(PALM_PAD))))
+            spot = ry(PRESS_YAW) @ (raised_palm + pressed_axes @ (1.15 * np.array(PALM_PAD)))
+            print_spots.append((spot, stamp))
         contact.append(wrist)
 
     if read > .024:
@@ -560,9 +576,9 @@ def compose(state, time, live_eyes=False):
                 read * (.368 + .042 * page_turn))
     if state == "Look":
         blink = max(blink, .87 * cue(time, .327, .417, .52, .72))
-    gaze_x = NEUTRAL_GAZE[0] - .40 * eye_lead + .269 * behind + read * (-.473 + .038 * read_wave) - .099 * tracks
+    gaze_x = NEUTRAL_GAZE[0] - .40 * eye_lead + .269 * behind + read * (-.473 + .038 * read_wave) - .099 * printing
     gaze_y = NEUTRAL_GAZE[1] + .563 * look_up - .385 * read - .518 * sniff - .500 * high_sniff - .05 * treat
-    gaze_y += .09 * greet - .32 * tracks
+    gaze_y += .09 * greet - .32 * printing
     pant = max(wag * (.26 + .74 * cue(time, .21, .38, .65, .87)), greet * .18, treat * .41, bark * .49, lick_mouth * .92)
     expression = np.array([blink, gaze_x, gaze_y, .08 + .87 * max(wag, greet), pant, wink])
     make_face(scene, head, head_axes, head_scale, ears, pant, lick, hanging_tongue, .58 * flick * sin(5 * pi * time),
@@ -614,8 +630,8 @@ def paint_bark(image, muzzle, time):
 def paint_pawprints(image, time, spots, floor_y):
     layer = Image.new("RGBA", image.size)
     draw = ImageDraw.Draw(layer)
-    opacity = round(248 * cue(time, .34, .42, .73, 1.))
-    for spot in spots:
+    for spot, stamp in spots:
+        opacity = round(248 * cue(time, stamp, stamp + .05, .83, 1.))
         x = WIDTH / 2 + PIXELS_PER_UNIT * spot[0]
         y = floor_y - PIXELS_PER_UNIT * (VIEW_Y @ spot)
         for dx, dy, r in [(0, 1.0, 2.6), (-2.9, -1.4, 1.2), (-.7, -2.7, 1.24), (1.5, -2.4, 1.2), (3.1, -1.0, .98)]:
