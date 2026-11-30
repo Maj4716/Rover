@@ -7,8 +7,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Rover Desktop Pet")]
 [assembly: AssemblyDescription("XP-inspired golden puppy for the Windows desktop")]
 [assembly: AssemblyProduct("Rover 桌宠")]
-[assembly: AssemblyVersion("1.7.0.0")]
-[assembly: AssemblyFileVersion("1.7.0.0")]
+[assembly: AssemblyVersion("1.9.0.0")]
+[assembly: AssemblyFileVersion("1.9.0.0")]
 
 namespace RoverPet
 {

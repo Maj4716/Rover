@@ -20,6 +20,7 @@ namespace RoverPet
         }
 
         private static readonly string[] IdleActions = { "Look", "LookBehind", "Sniff", "HighSniff", "Read", "Scratch", "Wag", "PawPrints" };
+        private static readonly string[] RareIdleActions = { "Treat", "Lick" };
         private static readonly string[] SmallActions = { "Wink", "EarFlick", "Tilt" };
         private const int NapAfter = 4 * 60 * 1000;
         private readonly Stopwatch clock = Stopwatch.StartNew();
@@ -28,6 +29,7 @@ namespace RoverPet
         private string motion;
         private long began;
         private bool reversed;
+        private bool skipHold;
         private int frameDelay;
         private bool facingRight;
         private PendingAction menuRequest;
@@ -35,6 +37,9 @@ namespace RoverPet
         private string bubble;
         private long bubbleEnds;
         private long nextBlink;
+        private bool secondBlink;
+        private string lastIdleAction;
+        private bool autonomousSniff;
         private long nextSmall;
         private long nextIdle;
         private long lastActive;
@@ -58,6 +63,7 @@ namespace RoverPet
         private bool IsEntering { get { return motion == "Arrive" || motion == "TurnBack"; } }
         private bool IsWalking { get { return motion == "Stand" || motion == "Walk" || motion == "SitDown"; } }
         private bool IsWaking { get { return motion == "Wake" || motion == "WakeRest" || motion == "WakeDrowse"; } }
+        private int PlaybackFrames { get { return skipHold ? clip.Count : clip.PlaybackCount; } }
         private bool CanReturnToIdle
         {
             get
@@ -83,6 +89,8 @@ namespace RoverPet
                 case "TapBlink": source = "Blink"; break;
             }
             reversed = source != state && state != "TapBlink";
+            skipHold = false;
+            autonomousSniff = false;
             clip = art.GetClip(source);
             frameDelay = state == "TapBlink" ? 33 : clip.FrameDelay;
             motion = state;
@@ -93,15 +101,22 @@ namespace RoverPet
 
         private void ContinueAtSameFrame(string state, long now, int? delay = null)
         {
-            int frame = ShownFrame(now);
+            BeginAtFrame(state, now, ShownFrame(now), delay);
+        }
+
+        private void BeginAtFrame(string state, long now, int frame, int? delay)
+        {
             Begin(state, now);
+            skipHold = true;
             if (delay.HasValue)
                 frameDelay = delay.Value;
             began -= (reversed ? clip.Count - 1 - frame : frame) * frameDelay;
+            UpdateTimerInterval();
         }
 
         private void ScheduleIdle(long now)
         {
+            secondBlink = false;
             nextBlink = now + random.Next(3700, 7701);
             nextSmall = now + random.Next(11000, 23001);
             nextIdle = now + random.Next(40000, 90001);
@@ -141,7 +156,7 @@ namespace RoverPet
 
         private void UpdateTimerInterval()
         {
-            int interval = held || motion == "Walk" || motion == "ReturnToIdle" ? 25 : 50;
+            int interval = held || frameDelay < 100 ? 25 : 50;
             if (timer != null && timer.Interval != interval)
                 timer.Interval = interval;
         }
@@ -168,7 +183,7 @@ namespace RoverPet
                     SavePosition();
                 }
             }
-            else if (elapsed >= clip.Count * frameDelay)
+            else if (elapsed >= PlaybackFrames * frameDelay)
                 FinishMotion(now);
         }
 
@@ -212,6 +227,13 @@ namespace RoverPet
                     Begin("Idle", now);
                     break;
                 default:
+                    if (autonomousSniff && Options.AutoPlay && !held && !menu.Visible && clickDeadline == 0
+                        && clickRequest == null && menuRequest == null && random.Next(100) < 35)
+                    {
+                        lastIdleAction = "Treat";
+                        StartAction("Treat", null, now);
+                        break;
+                    }
                     Begin("Idle", now);
                     RunQueued(now);
                     break;
@@ -227,11 +249,12 @@ namespace RoverPet
             }
             if (now >= nextBlink)
             {
-                nextBlink = now + random.Next(4150, 8551);
                 Begin(motion == "Rest" ? "RestBlink" : "Blink", now);
+                secondBlink = !secondBlink && random.Next(10) < 3;
+                nextBlink = now + (secondBlink ? clip.Duration + 300 : random.Next(4150, 8551));
                 return;
             }
-            if (motion == "Rest")
+            if (motion == "Rest" || secondBlink)
                 return;
             if (now >= nextIdle)
             {
@@ -240,7 +263,9 @@ namespace RoverPet
                     return;
                 if (Options.AutoPlay)
                 {
-                    Begin(IdleActions[random.Next(IdleActions.Length)], now);
+                    lastIdleAction = NextIdleAction();
+                    Begin(lastIdleAction, now);
+                    autonomousSniff = lastIdleAction == "Sniff";
                     return;
                 }
             }
@@ -251,13 +276,24 @@ namespace RoverPet
             }
         }
 
+        private string NextIdleAction()
+        {
+            string[] pool = random.Next(9) == 0 ? RareIdleActions : IdleActions;
+            int previous = Array.IndexOf(pool, lastIdleAction);
+            int choice = random.Next(pool.Length - (previous < 0 ? 0 : 1));
+            return pool[previous >= 0 && choice >= previous ? choice + 1 : choice];
+        }
+
         private int ClipFrame(long now)
         {
             if (held && IsWalking)
                 now = Math.Min(now, pressedAt);
             int sample = (int)(Math.Max(0, now - began) / frameDelay);
-            int frame = motion == "Walk" ? sample % clip.Count : Math.Min(sample, clip.Count - 1);
-            return reversed ? clip.Count - 1 - frame : frame;
+            int length = PlaybackFrames;
+            int index = motion == "Walk" ? sample % length : Math.Min(sample, length - 1);
+            if (reversed)
+                index = length - 1 - index;
+            return skipHold ? index : clip.FrameAt(index);
         }
 
         private int ShownFrame(long now)
@@ -324,8 +360,18 @@ namespace RoverPet
             if (docked && !IsLeaving && !IsEntering)
                 target.Offset(0, -Math.Max(0, art.VisibleBottom(atlasFrame, target) - groundOffset));
             int dreams = motion == "Sleep" ? (int)((now - began) / 100 % 30) : -1;
-            PointF eyes = UpdateGaze(now, target, atlasFrame, Cursor.Position);
-            PresentFrame(atlasFrame, target, opacity, line, dreams, art.HasLiveEyes(atlasFrame) ? eyes : PointF.Empty);
+            PointF eyes = PointF.Empty;
+            if (art.HasLiveEyes(atlasFrame))
+            {
+                if (presentedLiveEyes)
+                    eyes = UpdateGaze(now, target, atlasFrame, Cursor.Position);
+                else
+                {
+                    eyes = gaze = art.NeutralGaze;
+                    gazeSampleTime = now;
+                }
+            }
+            PresentFrame(atlasFrame, target, opacity, line, dreams, eyes);
         }
 
         private DepthFrame LegacyDepth(int frame)
@@ -460,6 +506,8 @@ namespace RoverPet
         {
             int frame = ShownFrame(now);
             motion = "ReturnToIdle";
+            skipHold = true;
+            autonomousSniff = false;
             reversed = frame < clip.Count - 1 - frame;
             frameDelay = Math.Max(1, clip.FrameDelay * 2 / 5);
             began = now - (reversed ? clip.Count - 1 - frame : frame) * frameDelay;
@@ -555,7 +603,14 @@ namespace RoverPet
                 SavePosition();
                 string leaving = motion == "Arrive" && art.HasClip("Arrive") ? "LeaveDuringArrival" : "Depart";
                 long now = clock.ElapsedMilliseconds;
-                ContinueAtSameFrame(leaving, now);
+                DepthFrame? position = art.DepthAt(clip.First + ShownFrame(now));
+                int matched = leaving == "LeaveDuringArrival" && position.HasValue && position.Value.Scale < .94
+                    ? MatchingDepthFrame("Depart", position.Value)
+                    : -1;
+                if (matched >= 0)
+                    BeginAtFrame("Depart", now, matched, null);
+                else
+                    ContinueAtSameFrame(leaving, now);
                 RenderFrame(now);
             }
             else
@@ -584,8 +639,38 @@ namespace RoverPet
 
         private void ReturnFromDeparture(long now)
         {
-            if (IsLeaving)
-                ContinueAtSameFrame(motion == "Depart" ? "TurnBack" : "Arrive", now, Math.Max(1, clip.FrameDelay * 3 / 5));
+            if (!IsLeaving)
+                return;
+            int frame = ShownFrame(now);
+            int delay = Math.Max(1, clip.FrameDelay * 3 / 5);
+            DepthFrame? position = art.DepthAt(clip.First + frame);
+            int matched = motion == "Depart" && frame > .39 * (clip.Count - 1) && position.HasValue && art.HasClip("Arrive")
+                ? MatchingDepthFrame("Arrive", position.Value)
+                : -1;
+            if (matched >= 0)
+                BeginAtFrame("Arrive", now, matched, delay);
+            else
+                ContinueAtSameFrame(motion == "Depart" ? "TurnBack" : "Arrive", now, delay);
+        }
+
+        private int MatchingDepthFrame(string name, DepthFrame current)
+        {
+            Clip target = art.GetClip(name);
+            int match = -1;
+            double best = Double.MaxValue;
+            for (int frame = 0; frame < target.Count; frame++)
+            {
+                DepthFrame? candidate = art.DepthAt(target.First + frame);
+                if (!candidate.HasValue)
+                    continue;
+                double difference = Math.Abs(candidate.Value.Scale - current.Scale);
+                if (difference < best)
+                {
+                    best = difference;
+                    match = frame;
+                }
+            }
+            return match;
         }
     }
 }

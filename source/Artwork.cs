@@ -15,15 +15,34 @@ namespace RoverPet
         public readonly int First;
         public readonly int Count;
         public readonly int FrameDelay;
+        public readonly int HoldFirst;
+        public readonly int HoldLast;
+        public readonly int HoldRepeat;
+        private readonly int extraFrames;
 
-        public Clip(int first, int count, int frameDelay)
+        public Clip(int first, int count, int frameDelay, int holdFirst = 0, int holdLast = 0, int holdRepeat = 1)
         {
             First = first;
             Count = count;
             FrameDelay = frameDelay;
+            HoldFirst = holdFirst;
+            HoldLast = holdLast;
+            HoldRepeat = holdRepeat;
+            if (holdFirst >= 0 && holdLast >= holdFirst && holdLast < count && holdRepeat > 1)
+                extraFrames = (holdLast - holdFirst + 1) * (holdRepeat - 1);
         }
 
-        public int Duration { get { return Count * FrameDelay; } }
+        public int PlaybackCount { get { return Count + extraFrames; } }
+        public int Duration { get { return PlaybackCount * FrameDelay; } }
+
+        public int FrameAt(int sample)
+        {
+            if (extraFrames == 0 || sample < HoldFirst)
+                return sample;
+            if (sample <= HoldLast + extraFrames)
+                return HoldFirst + (sample - HoldFirst) % (HoldLast - HoldFirst + 1);
+            return sample - extraFrames;
+        }
     }
 
     internal struct DepthFrame
@@ -100,7 +119,9 @@ namespace RoverPet
                     if (entry[0] == "@frame")
                         entries.Add(new Frame(entry));
                     else
-                        clips.Add(entry[0], new Clip(Number(entry[1]), Number(entry[2]), Number(entry[3])));
+                        clips.Add(entry[0], entry.Length >= 7
+                            ? new Clip(Number(entry[1]), Number(entry[2]), Number(entry[3]), Number(entry[4]), Number(entry[5]), Number(entry[6]))
+                            : new Clip(Number(entry[1]), Number(entry[2]), Number(entry[3])));
                 }
                 WalkTravel = size.Length >= 8 ? Number(size[7]) : (int)Math.Round(SpriteSize.Width * .39 * clips["Walk"].Duration / 1000);
             }
@@ -298,7 +319,7 @@ namespace RoverPet
                     double ink = Clamp((1.12 - pupil) * 6.4, 0, 1) * (mask[index + 4] / 255.0);
                     if (ink < .01)
                         continue;
-                    double glint = Clamp(1.05 - Square((x + .130) / .154) - Square((y - .131) / .122), 0, 1);
+                    double glint = scale == 1 ? 0 : Clamp(1.05 - Square((x + .130) / .154) - Square((y - .131) / .122), 0, 1);
                     IntPtr pixel = IntPtr.Add(data.Scan0, mask[index + 1] * data.Stride + mask[index] * 4);
                     double alpha = Marshal.ReadByte(pixel, 3) / 255.0;
                     Ink(pixel, 0, 5 + 198 * glint, ink, alpha);

@@ -31,6 +31,7 @@ namespace RoverPet
         private bool docked;
         private bool presentFailed;
         private int previousFrame = -1;
+        private bool presentedLiveEyes;
         private string previousBubble;
         private int previousDreamStep = -1;
         private PointF previousGaze;
@@ -286,6 +287,7 @@ namespace RoverPet
             presentFailed = false;
             decoration.SetVisible(Visible);
             previousFrame = frame;
+            presentedLiveEyes = art.HasLiveEyes(frame);
             previousBubble = line;
             previousDreamStep = dreams;
             previousGaze = eyes;

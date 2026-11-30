@@ -118,8 +118,7 @@ def draw_pupils(pet, mask, gaze):
     dx, dy = centers[mask[:, 5]].T
     u, v = (u - 128) / 112 - dx, (v - 128) / 112 - dy
     ink = np.clip((1.12 - (u * u + v * v) / (PUPIL_RADIUS * PUPIL_RADIUS)) * 6.4, 0, 1) * reveal / 255
-    glint = np.clip(1.05 - ((u + .130) / .154) ** 2 - ((v - .131) / .122) ** 2, 0, 1)
-    pigment = np.array([10, 8, 5]) + glint[:, None] * np.array([204, 204, 198])
+    pigment = np.array([10, 8, 5])
     rgba = np.array(pet)
     x, y = x.astype(np.intp), y.astype(np.intp)
     base = rgba[y, x, :3]
@@ -153,8 +152,11 @@ def main():
 
     def add(name, label, english, indices=None, hold=0, cursor_positions=(), reverse=False, zoom=3):
         backdrop = panel(landscape, label, english)
-        first, count, delay = clips[name]
+        first, count, delay, *loop = clips[name]
         sequence = list(range(count)) if indices is None else indices
+        if indices is None and loop:
+            left, right, repeats = loop
+            sequence = sequence[:left] + sequence[left:right + 1] * repeats + sequence[right + 1:]
         display_w, display_h = width * zoom, height * zoom
         x_base = (WIDTH + 266 - display_w) // 2
         y_base = 12 if zoom == 3 else (HEIGHT - display_h) // 2
@@ -221,19 +223,23 @@ def main():
         add("Walk", "原寸散步 · 向右", "1× walk right", two_cycles, reverse=True, zoom=1)
     add("Idle", "眼睛跟随鼠标", "Following the cursor", [0, 0, 0], hold=530,
         cursor_positions=[(316, 68), (548, 65), (540, 236)])
-    add("Blink", "眨眼时继续跟随", "Tracking through a blink", cursor_positions=[(540, 68)] * clips["Blink"][1])
+    blink = list(range(clips["Blink"][1]))
+    double_blink = blink + [0] * round(300 / clips["Blink"][2]) + blink
+    add("Blink", "两连眨", "Double blink", double_blink, cursor_positions=[(540, 68)] * len(double_blink))
     add("Look", "抬头张望", "Looking around")
     add("Read", "双爪捧书", "Reading")
     add("HighSniff", "站着嗅闻", "Sniffing")
     add("Sniff", "贴地嗅闻", "Sniffing the ground")
+    add("Treat", "叼起骨头", "Picking up a bone")
+    add("Scratch", "挠两下痒", "Scratching twice")
     add("Wag", "伏低摇尾", "Play bow")
-    add("Bark", "汪一声", "Barking")
+    add("Bark", "扩展动作 · 汪一声", "Bonus bark")
     add("Lick", "舔一下", "Licking")
     add("PawPrints", "留下爪印", "Paw prints")
     add("Rest", "趴一会儿", "Resting", hold=850)
     add("Depart", "转身走远", "Walking away")
     if "Arrive" in clips:
-        add("Arrive", "面向镜头跑回来", "Running back face first")
+        add("Arrive", "从斜上方跑回来", "Running back diagonally")
     else:
         add("Depart", "从远处跑回来", "Coming back", list(reversed(range(clips["Depart"][1]))))
     add("Settle", "趴下打盹", "Settling down", reverse=True)
