@@ -9,7 +9,7 @@ import os
 import struct
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from gaze import NEUTRAL_GAZE
 from motion_design import (ARRIVE_YAW, BLINK_DELAY, DEPART_TURN_END, DEPART_YAW, DEPTH_GROUND, DEPTH_SHRINK, DEPTH_X,
@@ -169,7 +169,7 @@ def make_paw(scene, center, axes, pads=False, size=1., length=1., pad_material=P
     def at(x, y, z):
         return center + axes @ (size * vec(x, y, z * length))
 
-    scene.skin(center, size * np.array([.138, .065, .167 * length]), GOLD, .107, axes)
+    scene.skin(center, size * np.array([.138, .065, .167 * length]), GOLD, .119, axes)
     for toe, width in ((-1, .053), (0, .052), (1, .047)):
         scene.skin(at(toe * .079, -.012, .146 - abs(toe) * .017), size * np.array([width, .047, .066 * length]),
                    GOLD, .014, axes)
@@ -292,7 +292,7 @@ def stepped_paw(scene, start, target, yaw, phase, lift, floor_y, target_floor):
 
 def draw_hind_leg(scene, hip, bend, paw, radii, gait_pose, walk_pose):
     if not gait_pose:
-        scene.swept_limb(hip, bend, paw, radii, .069)
+        scene.swept_limb(hip, bend, paw, radii, .104)
         return
 
     # Split the original sweep so the contours can morph into the bent leg.
@@ -304,10 +304,10 @@ def draw_hind_leg(scene, hip, bend, paw, radii, gait_pose, walk_pose):
     lower_midpoint = (midpoint + 2 * lower + paw) / 4
 
     flex = ease((paw[1] - .133) / .19)
-    stifle = hip + vec(0, -.200 + .046 * flex, .267 + .36 * (paw[2] + .50))
+    stifle = hip + vec(0, -.200 + .046 * flex + .018 * walk_pose, .267 + .36 * (paw[2] + .50) - .025 * walk_pose)
     hock = mix(stifle, paw, .63)
     rear_edge = mix(paw[2], min(stifle[2], paw[2]), walk_pose)
-    hock[2] = min(hock[2] - .193 - .055 * flex, rear_edge - .147 - .035 * flex) - .036 * walk_pose
+    hock[2] = min(hock[2] - .193 - .055 * flex, rear_edge - .147 - .035 * flex) - .026 * walk_pose
     joint = mix(midpoint, hock, gait_pose)
 
     r0, r1, r2 = radii
@@ -317,10 +317,21 @@ def draw_hind_leg(scene, hip, bend, paw, radii, gait_pose, walk_pose):
     shin_radius = mix(.053, .131, walk_pose)
     ankle_radius = mix(.065, .120, walk_pose)
     scene.swept_limb(hip, mix(thigh_midpoint, stifle, gait_pose), joint,
-                     (r0, mix(upper_radius, stifle_radius, gait_pose), hock_radius), .069)
+                     (r0, mix(upper_radius, stifle_radius, gait_pose), hock_radius), .104)
     scene.swept_limb(joint, mix(lower_midpoint, (hock + paw) / 2, gait_pose), paw,
                      (hock_radius, mix(lower_radius, shin_radius, gait_pose), mix(r2, ankle_radius, gait_pose)),
-                     .004 + .030 * gait_pose)
+                     .005 + .052 * gait_pose)
+
+
+def soften_fur(rgba, coat_mask):
+    """Blur coat colors with normalized coverage at silhouettes and face details."""
+    coat = coat_mask != 0
+    fur = rgba.copy()
+    fur[~coat] = 0
+    blurred = np.asarray(Image.fromarray(fur).filter(ImageFilter.GaussianBlur(.8 * STORAGE_SCALE)), dtype=np.float32)
+    coverage = np.maximum(1., blurred[coat, 3, None])
+    color = 255. * blurred[coat, :3] / coverage
+    rgba[coat, :3] = np.clip(np.rint(mix(rgba[coat, :3], color, .72)), 0, 255).astype(np.uint8)
 
 
 def compose(state, time, live_eyes=False):
@@ -377,6 +388,7 @@ def compose(state, time, live_eyes=False):
     gait = 2 * pi * cycle
     crossing_desktop = state in ("Walk", "Stand")
     walk_pose = stand if crossing_desktop else 0.
+    hind_walk_pose = stand if state == "Arrive" else walk_pose
     stride = walk_pose
     if state == "Depart":
         stride = ease((time - DEPART_TURN_END) / .08)
@@ -402,6 +414,7 @@ def compose(state, time, live_eyes=False):
     hip_z, shoulder_z, rear_z, front_z = (-.38, .31, -.38, .45) if treating else (-.458, .356, -.450, .494)
     hip = mix(vec(-.017, .350, -.322), vec(0, .862, hip_z), stand)
     hip = mix(hip, vec(0, .239, -.33), rest)
+    hip[1] -= .164 * hind_walk_pose
     shoulder = mix(vec(0, .868, .295), vec(0, .844, shoulder_z), stand)
     shoulder = mix(shoulder, vec(0, .468, .555), max(sniff, .86 * bow, .90 * collect))
     shoulder = mix(shoulder, vec(0, .269, .432), rest)
@@ -456,16 +469,16 @@ def compose(state, time, live_eyes=False):
 
     body_axes = along(hip, shoulder)
     seated = (1 - stand) * (1 - rest)
-    scene.skin(mix(hip, shoulder, .49), (.262, np.linalg.norm(shoulder - hip) / 2 + .198, .271), GOLD, .106, body_axes)
-    scene.skin(hip + vec(0, .007, -.064), (.226 * (1 - .19 * seated) * (1 - .20 * depart_turn), .214 - .043 * rest, .236), GOLD, .090)
+    scene.skin(mix(hip, shoulder, .49), (.262, np.linalg.norm(shoulder - hip) / 2 + .198, .271), GOLD, .151, body_axes)
+    scene.skin(hip + vec(0, .007, -.064), (.226 * (1 - .19 * seated) * (1 - .20 * depart_turn), .214 - .043 * rest, .236), GOLD, .133)
     scene.skin(shoulder + vec(0, -.070 - .047 * stand, .061),
-               (.232 + .014 * stand, .252 + .063 * stand - .065 * rest, .215 + .012 * stand), GOLD, .098, body_axes)
+               (.232 + .014 * stand, .252 + .063 * stand - .065 * rest, .215 + .012 * stand), GOLD, .132, body_axes)
     scene.skin(shoulder + vec(0, -.124 - .032 * stand, .172 - .045 * rest),
-               (.199 + .017 * stand, .159 + .019 * stand - .033 * rest, .115), GOLD, .087, body_axes)
+               (.199 + .017 * stand, .159 + .019 * stand - .033 * rest, .115), GOLD, .116, body_axes)
     neck_top = head + head_axes @ (head_scale * vec(0, -.222, -.109))
     neck_base = shoulder + vec(0, .015, .026)
     neck_axes = along(neck_base, neck_top)
-    scene.limb(neck_base, neck_top, .208, .206, GOLD, .141, 1.61, part=PART_NECK)
+    scene.limb(neck_base, neck_top, .208, .206, GOLD, .173, 1.61, part=PART_NECK)
     band = mix(neck_base, neck_top, .435)
     tag = band + neck_axes @ vec(-.097, -.082, .263)
     scene.ell(tag + neck_axes @ vec(0, .061, -.013), (.023, .032, .016), BRASS, neck_axes)
@@ -475,7 +488,6 @@ def compose(state, time, live_eyes=False):
     grip = ease(read / .63)
     contact = []
     print_spots = []
-    hind_walk_pose = stand if state == "Arrive" else walk_pose
     gait_pose = stand if state == "Depart" else hind_walk_pose
     for side in (-1, 1):
         phase, fore_phase = limb_phases(cycle, side)
@@ -518,7 +530,7 @@ def compose(state, time, live_eyes=False):
             knee = mix(knee, vec(.422, .618, .203), far_scratch)
         rear_radii = (.164, .115, .108) if side < 0 else (.134 - .007 * seated, .100, .104)
         rear_start = haunch + (vec(0, .056, -.074) if side < 0 else vec(0, .029, -.097)) + vec(0, 0, .068 * depart_turn)
-        rear_start[2] -= .160 * hind_walk_pose
+        rear_start[2] -= .194 * hind_walk_pose
         rear_radii = (mix(rear_radii[0], .199 if side < 0 else .183, hind_walk_pose), *rear_radii[1:])
         draw_hind_leg(scene, rear_start, knee, rear + vec(0, .032, -.052), rear_radii, gait_pose, hind_walk_pose)
         make_paw(scene, rear, rear_axes, size=rear_size, length=rear_length)
@@ -563,7 +575,7 @@ def compose(state, time, live_eyes=False):
         elbow = mix(upper + vec(side * .014, -.282, .050 if side < 0 else .081), (upper + wrist) / 2 + vec(side * .027, -.041, .012),
                     max(stand, rest, grip, greet, paw_lift))
         front_radii = (.164 + .012 * walk_pose, .123 + .009 * walk_pose, .121 + .004 * walk_pose)
-        scene.swept_limb(upper, elbow, wrist + palm_axes @ vec(0, .028, -.040), front_radii, .071)
+        scene.swept_limb(upper, elbow, wrist + palm_axes @ vec(0, .028, -.040), front_radii, .106)
         make_paw(scene, wrist, palm_axes, (side == 1 and greet > .60) or paw_lift > .35,
                  size=mix(1.15, 1.08, stand), pad_material=DARK_PAD if state == "PawPrints" else PAD)
         if state == "PawPrints" and time >= stamp:
@@ -597,7 +609,8 @@ def compose(state, time, live_eyes=False):
     make_face(scene, head, head_axes, head_scale, ears, pant, lick, hanging_tongue, .58 * flick * sin(5 * pi * time),
               max(sleep, .48 * sniff), depart_turn, max(sniff, high_sniff))
 
-    rgba, eyes = scene.render(head, head_axes, head_scale, band, neck_axes, expression, live_eyes, floor_y)
+    rgba, eyes, coat_mask = scene.render(head, head_axes, head_scale, band, neck_axes, expression, live_eyes, floor_y)
+    soften_fur(rgba, coat_mask)
     bias = (ORDERED / 4.4).repeat(STORAGE_SCALE, axis=0).repeat(STORAGE_SCALE, axis=1)
     steps = np.array([6, 6, 5])
     rgba[:, :, :3] = np.clip(steps * np.rint((rgba[:, :, :3] + bias[:, :, None]) / steps), 0, 255)

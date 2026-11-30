@@ -224,7 +224,7 @@ def coat_shadows(u, v, depth, normal_x, normal_y, normal_z, light_axis,
         sv = v + .051 * normal_y + reach * light_axis[1]
         sd = depth + .051 * normal_z + reach * light_axis[2]
         distance = coat_sample(su, sv, sd, origins, axes, kinds, screen, bounds, metric, joins, curves)
-        shade += weight * clamp((.020 - distance) / .066, 0., 1.)
+        shade += weight * clamp((.020 - distance) / .088, 0., 1.)
     return shade
 
 
@@ -235,7 +235,7 @@ def coat_occlusion(u, v, depth, nx, ny, nz, origins, axes, kinds, screen, bounds
         distance = coat_sample(u + step * nx, v + step * ny, depth + step * nz,
                                origins, axes, kinds, screen, bounds, metric, joins, curves)
         occlusion += weight * max(0., step - distance - .006)
-    return clamp(3.0 * occlusion, 0., .70)
+    return clamp(2.45 * occlusion, 0., .53)
 
 
 @njit(nogil=True)
@@ -331,6 +331,7 @@ def raster(width, height, ground, ppu, view, key, fill, half,
     direction = -axes[:, :, 2].copy()
     rgba = np.zeros((height, width, 4), dtype=np.uint8)
     eyes = np.zeros((height if live_eyes else 0, width, 4), dtype=np.uint8)
+    coat_mask = np.zeros((height, width), dtype=np.uint8)
     light_axis = view @ key
     eye_depth = view[2, 0] * head_axes[0, 0] + view[2, 1] * head_axes[1, 0] + view[2, 2] * head_axes[2, 0]
     for py in range(height):
@@ -388,22 +389,29 @@ def raster(width, height, ground, ppu, view, key, fill, half,
                     t, fur_rays, active, fur_count, inverse, metric, joins, colors, kinds, curves, parts)
                 wy = v * view[1, 1] + (7 - t) * view[2, 1]
                 wz = v * view[1, 2] + (7 - t) * view[2, 2]
+                soften = True
                 if neck_weight > 0:
                     cx, cy, cz = transpose_multiply(collar_axes, u - collar_origin[0], wy - collar_origin[1], wz - collar_origin[2])
                     r, g, b = collar_color(cx, cy, cz, red, green, blue)
                     red, green, blue = mix_color(red, green, blue, r, g, b, neck_weight)
+                    soften = abs(cy) > .111 or cx * cx + cz * cz > .111
                 if head_weight > 0:
                     fx, fy, fz = transpose_multiply(head_axes, u - head_origin[0], wy - head_origin[1], wz - head_origin[2])
                     fx, fy, fz = fx / head_scale, fy / head_scale, fz / head_scale
                     r, g, b = muzzle_color(fx, fy, fz, expression, red, green, blue)
                     r, g, b, eye_x, eye_y, reveal, eye_side = eye_color(fx, fy, fz, eye_depth, expression, r, g, b, live_eyes)
                     red, green, blue = mix_color(red, green, blue, r, g, b, head_weight)
+                    eye_region = fz > .153 and .043 < fy < .450 and abs(fx) < .332
+                    mouth_region = fz > .418 and -.499 < fy < -.119 and abs(fx) < .350
+                    soften = soften and not (eye_region or mouth_region)
                     reveal *= head_weight
                     if live_eyes and reveal > .01:
                         eyes[py, px, 0] = np.uint8(clamp(round(128 + 112 * eye_x), 0, 255))
                         eyes[py, px, 1] = np.uint8(clamp(round(128 + 112 * eye_y), 0, 255))
                         eyes[py, px, 2] = np.uint8(round(255 * reveal))
                         eyes[py, px, 3] = 1 if eye_side > 0 else 0
+                if soften:
+                    coat_mask[py, px] = 255
             elif winner >= 0:
                 t = closest
                 red, green, blue, gloss, power = colors[winner]
@@ -425,13 +433,13 @@ def raster(width, height, ground, ppu, view, key, fill, half,
             peak = max(0., nx * half[0] + ny * half[1] + nz * half[2]) ** power
             contact, shadow, occlusion = 0., 0., 0.
             if t_fur == t:
-                contact = .075 * max(0., 1 - length) ** 2
+                contact = .050 * max(0., 1 - length) ** 2
                 _, vy, vz = transpose_multiply(view.T, nx, ny, nz)
                 occlusion = coat_occlusion(u, v, 7 - t, nx, vy, vz, origins, axes, kinds, screen, bounds, metric, joins, curves)
                 if lambert > .045:
                     shadow = coat_shadows(u, v, 7 - t, nx, vy, vz, light_axis,
                                           origins, axes, kinds, screen, bounds, metric, joins, curves)
-            broad = .356 + ground_bounce + .752 * lambert * (1 - .45 * shadow) + .167 * bounce - contact
+            broad = .356 + ground_bounce + .752 * lambert * (1 - .36 * shadow) + .167 * bounce - contact
             light = (.50 + .50 * broad) * (1 - occlusion) if t_fur == t else broad
             glint = 165 * gloss * peak * (1 - .59 * shadow) * (1 - occlusion)
             warm = 0.
@@ -443,4 +451,4 @@ def raster(width, height, ground, ppu, view, key, fill, half,
             rgba[py, px, 1] = np.uint8(clamp(green * light - 5 * warm + .90 * glint + 2 * lambert, 0., 255.))
             rgba[py, px, 2] = np.uint8(clamp(blue * light - 5 * warm + .71 * glint + 3 * bounce, 0., 255.))
             rgba[py, px, 3] = 255
-    return rgba, eyes
+    return rgba, eyes, coat_mask
