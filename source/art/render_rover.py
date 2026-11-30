@@ -290,39 +290,6 @@ def stepped_paw(scene, start, target, yaw, phase, lift, floor_y, target_floor):
     return scene.root.T @ foot
 
 
-def draw_hind_leg(scene, hip, bend, paw, radii, gait_pose):
-    if not gait_pose:
-        scene.swept_limb(hip, bend, paw, radii, .104)
-        return
-
-    # Split the original sweep so the contours can morph into the bent leg.
-    control = 2 * bend - .5 * (hip + paw)
-    split = .65
-    upper, lower = mix(hip, control, split), mix(control, paw, split)
-    midpoint = mix(upper, lower, split)
-    thigh_midpoint = (hip + 2 * upper + midpoint) / 4
-    lower_midpoint = (midpoint + 2 * lower + paw) / 4
-
-    flex = ease((paw[1] - .133) / .19)
-    stifle = hip + vec(0, -.200 + .046 * flex + .014 * gait_pose, .267 + .36 * (paw[2] + .50) - .027 * gait_pose)
-    hock = mix(stifle, paw, .63)
-    rear_edge = mix(paw[2], min(stifle[2], paw[2]), gait_pose)
-    hock[2] = min(hock[2] - .200 - .055 * flex, rear_edge - .129 - .035 * flex) - .021 * gait_pose
-    joint = mix(midpoint, hock, gait_pose)
-
-    r0, r1, r2 = radii
-    upper_radius, lower_radius = mix(r0, r1, split), mix(r1, r2, split)
-    hock_radius = mix(mix(upper_radius, lower_radius, split), mix(.071, .141, gait_pose), gait_pose)
-    stifle_radius = r0 * mix(.82, .92, gait_pose)
-    shin_radius = mix(.053, .131, gait_pose)
-    ankle_radius = mix(.065, .120, gait_pose)
-    scene.swept_limb(hip, mix(thigh_midpoint, stifle, gait_pose), joint,
-                     (r0, mix(upper_radius, stifle_radius, gait_pose), hock_radius), .104)
-    scene.swept_limb(joint, mix(lower_midpoint, (hock + paw) / 2, gait_pose), paw,
-                     (hock_radius, mix(lower_radius, shin_radius, gait_pose), mix(r2, ankle_radius, gait_pose)),
-                     .005 + .052 * gait_pose)
-
-
 def soften_fur(rgba, coat_mask):
     """Blur coat colors with normalized coverage at silhouettes and face details."""
     coat = coat_mask != 0
@@ -388,7 +355,6 @@ def compose(state, time, live_eyes=False):
     gait = 2 * pi * cycle
     crossing_desktop = state in ("Walk", "Stand")
     walk_pose = stand if crossing_desktop else 0.
-    hind_gait_pose = stand if state in DEPTH_STATES else walk_pose
     stride = walk_pose
     if state == "Depart":
         stride = ease((time - DEPART_TURN_END) / .08)
@@ -414,7 +380,7 @@ def compose(state, time, live_eyes=False):
     hip_z, shoulder_z, rear_z, front_z = (-.38, .31, -.38, .45) if treating else (-.458, .356, -.450, .494)
     hip = mix(vec(-.017, .350, -.322), vec(0, .862, hip_z), stand)
     hip = mix(hip, vec(0, .239, -.33), rest)
-    hip[1] -= .266 * hind_gait_pose
+    hip[1] -= .266 * (stand if state in DEPTH_STATES else walk_pose)
     shoulder = mix(vec(0, .868, .295), vec(0, .844, shoulder_z), stand)
     shoulder = mix(shoulder, vec(0, .468, .555), max(sniff, .86 * bow, .90 * collect))
     shoulder = mix(shoulder, vec(0, .269, .432), rest)
@@ -486,6 +452,7 @@ def compose(state, time, live_eyes=False):
 
     volume = vec(-.24 * read, .184 + .76 * read + .033 * page_turn, .936 + .05 * read)
     grip = ease(read / .63)
+    leg_radii = (.164 + .012 * walk_pose, .123 + .009 * walk_pose, .121 + .004 * walk_pose)
     contact = []
     print_spots = []
     for side in (-1, 1):
@@ -514,8 +481,7 @@ def compose(state, time, live_eyes=False):
             rear = mix(mix(seated_rear, standing_rear, stand), resting_rear, rest)
         if perspective and stride:
             rear = depth_paw(scene, rear, state, perspective, cycle, phase, stride, floor_y)
-        knee = mix(haunch + vec(side * (.106 if side < 0 else .022), -.105, .151 if side < 0 else .104),
-                   haunch + vec(side * .051, -.307, .145), stand)
+        knee = haunch + vec(side * (.106 if side < 0 else .022), -.105, .151 if side < 0 else .104)
         far_scratch = scratch if side > 0 else 0.
         rear_size = mix(1.09, 1.04, stand)
         rear_length = mix(1.58 if side < 0 else 1.13, 1.07, max(stand, rest, .74 * far_scratch))
@@ -527,11 +493,16 @@ def compose(state, time, live_eyes=False):
             touch = ear + vec(.019, -.125 * (1 - lift_tap), .022)
             rear = mix(rear, touch - toe, far_scratch)
             knee = mix(knee, vec(.422, .618, .203), far_scratch)
-        rear_radii = (.164, .115, .108) if side < 0 else (.134 - .007 * seated, .100, .104)
-        rear_start = haunch + (vec(0, .056, -.074) if side < 0 else vec(0, .029, -.097))
-        rear_start[2] -= .240 * hind_gait_pose
-        rear_radii = (mix(rear_radii[0], .199 if side < 0 else .183, hind_gait_pose), *rear_radii[1:])
-        draw_hind_leg(scene, rear_start, knee, rear + vec(0, .032, -.052), rear_radii, hind_gait_pose)
+        seated_radii = (.164, .115, .108) if side < 0 else (.134 - .007 * seated, .100, .104)
+        seated_root = haunch + (vec(0, .056, -.074) if side < 0 else vec(0, .029, -.097))
+        standing_root = hip + vec(side * (.174 - .021 * depart_turn), .098, -.045)
+        rear_start = mix(seated_root, standing_root, stand)
+        rear_end = rear + vec(0, .032, -.052)
+        # A centered sweep forms a straight taper as the rear leg bears weight.
+        knee = mix(knee, (rear_start + rear_end) / 2, stand)
+        rear_radii = tuple(mix(seated_radius, standing_radius, stand)
+                           for seated_radius, standing_radius in zip(seated_radii, leg_radii))
+        scene.swept_limb(rear_start, knee, rear_end, rear_radii, mix(.104, .106, stand))
         make_paw(scene, rear, rear_axes, size=rear_size, length=rear_length)
         contact.append(rear)
 
@@ -573,8 +544,7 @@ def compose(state, time, live_eyes=False):
             palm_axes = ry(side * .125) @ rz(-.24 * greet) @ rx(-1.20 * greet - .24 * grip + palm_pitch)
         elbow = mix(upper + vec(side * .014, -.282, .050 if side < 0 else .081), (upper + wrist) / 2 + vec(side * .027, -.041, .012),
                     max(stand, rest, grip, greet, paw_lift))
-        front_radii = (.164 + .012 * walk_pose, .123 + .009 * walk_pose, .121 + .004 * walk_pose)
-        scene.swept_limb(upper, elbow, wrist + palm_axes @ vec(0, .028, -.040), front_radii, .106)
+        scene.swept_limb(upper, elbow, wrist + palm_axes @ vec(0, .028, -.040), leg_radii, .106)
         make_paw(scene, wrist, palm_axes, (side == 1 and greet > .60) or paw_lift > .35,
                  size=mix(1.15, 1.08, stand), pad_material=DARK_PAD if state == "PawPrints" else PAD)
         if state == "PawPrints" and time >= stamp:
