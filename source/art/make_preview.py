@@ -1,5 +1,6 @@
-"""Make the animated preview from the same frame atlas embedded in Rover.exe."""
+"""Make the preview or demo from the same frame atlas embedded in Rover.exe."""
 
+import argparse
 from functools import lru_cache
 import os
 from pathlib import Path
@@ -70,7 +71,7 @@ def field():
     return background
 
 
-def panel(background, label, english):
+def panel(background, label, english, demo):
     overlay = Image.new("RGBA", background.size)
     draw = ImageDraw.Draw(overlay)
     draw.rounded_rectangle((37, 75, 266, 239), radius=12, fill=(24, 54, 78, 75))
@@ -80,7 +81,8 @@ def panel(background, label, english):
         v = .25 + .75 * max(0., 1 - abs(phase - .12) * 2.4)
         left = 36 + max(0, 5 - (yy - 73))
         draw.line((left, yy, 295 - left, yy), fill=(int(30 + 61 * v), int(76 + 57 * v), int(169 + 68 * v)))
-    panel_text(draw, (50, 78), "动作预览", "Animation preview", 14, "#ffffff")
+    heading = ("桌宠演示", "Desktop pet demo") if demo else ("动作预览", "Animation preview")
+    panel_text(draw, (50, 78), *heading, 14, "#ffffff")
     title = find_font(("msyhbd.ttc", "tahomabd.ttf", "DejaVuSans-Bold.ttf"), 46) or ImageFont.load_default()
     draw.text((49, 111), "Rover", font=title, fill="#16315a")
     panel_text(draw, (53, 171), "XP 风格桌宠", "Desktop pet", 15, "#3d5571")
@@ -126,7 +128,7 @@ def draw_pupils(pet, mask, gaze):
     return Image.fromarray(rgba)
 
 
-def main():
+def main(demo=False):
     art = ROOT / "source" / "assets"
     atlas = Image.open(art / "rover_retro.png").convert("RGBA")
     raw_size, *entries = (art / "rover.csv").read_text(encoding="ascii").splitlines()
@@ -151,7 +153,7 @@ def main():
     images, delays = [], []
 
     def add(name, label, english, indices=None, hold=0, cursor_positions=(), reverse=False, zoom=3):
-        backdrop = panel(landscape, label, english)
+        backdrop = panel(landscape, label, english, demo)
         first, count, delay, *loop = clips[name]
         sequence = list(range(count)) if indices is None else indices
         if indices is None and loop:
@@ -215,42 +217,64 @@ def main():
             images.append(image.convert("RGB"))
             delays.append(hold or delay)
 
-    add("Idle", "端坐待机", "Sitting", hold=850)
-    if walk_travel:
-        count = clips["Walk"][1]
-        two_cycles = [step % count for step in range(2 * count + 1)]
-        add("Walk", "原寸散步 · 向左", "1× walk left", two_cycles, zoom=1)
-        add("Walk", "原寸散步 · 向右", "1× walk right", two_cycles, reverse=True, zoom=1)
-    add("Idle", "眼睛跟随鼠标", "Following the cursor", [0, 0, 0], hold=530,
-        cursor_positions=[(316, 68), (548, 65), (540, 236)])
-    blink = list(range(clips["Blink"][1]))
-    double_blink = blink + [0] * round(300 / clips["Blink"][2]) + blink
-    add("Blink", "两连眨", "Double blink", double_blink, cursor_positions=[(540, 68)] * len(double_blink))
-    add("Look", "抬头张望", "Looking around")
-    add("Read", "双爪捧书", "Reading")
-    add("HighSniff", "站着嗅闻", "Sniffing")
-    add("Sniff", "贴地嗅闻", "Sniffing the ground")
-    add("Treat", "叼起骨头", "Picking up a bone")
-    add("Scratch", "挠两下痒", "Scratching twice")
-    add("Wag", "伏低摇尾", "Play bow")
-    add("Bark", "扩展动作 · 汪一声", "Bonus bark")
-    add("Lick", "舔一下", "Licking")
-    add("PawPrints", "交替留下爪印", "Alternating paw prints")
-    add("Rest", "趴一会儿", "Resting", hold=850)
-    add("Depart", "转身走远", "Walking away")
-    if "Arrive" in clips:
-        add("Arrive", "从斜上方跑回来", "Running back diagonally")
+    if demo:
+        add("Arrive", "启动 · 从远处跑进", "Start · running in")
+        stops = [(324, 72), (540, 69), (522, 225), (340, 142)]
+        cursor = [stops[0]] * 7
+        for start, end in zip(stops, stops[1:]):
+            for step in range(1, 11):
+                amount = smooth(step / 10)
+                cursor.append(tuple(round(a + (b - a) * amount) for a, b in zip(start, end)))
+            cursor.extend([end] * 5)
+        add("Idle", "眼睛跟随鼠标", "Following the cursor", [0] * len(cursor), hold=50,
+            cursor_positions=cursor)
+        add("Paw", "单击 · 抬爪问好", "Click · waving")
+        add("Wag", "双击 · 摇尾巴", "Double-click · wagging")
+        add("Read", "双爪捧书", "Reading")
+        add("Treat", "叼起骨头", "Picking up a bone")
+        add("PawPrints", "交替留下爪印", "Leaving paw prints")
+        add("Depart", "退出 · 转身走远", "Exit · walking away")
+        add("Depart", "退出 · 转身走远", "Exit · walking away", [clips["Depart"][1] - 1], hold=400)
     else:
-        add("Depart", "从远处跑回来", "Coming back", list(reversed(range(clips["Depart"][1]))))
-    add("Settle", "趴下打盹", "Settling down", reverse=True)
-    add("Sleep", "趴下打盹", "Napping", [0] * 20, reverse=True)
+        add("Idle", "端坐待机", "Sitting", hold=850)
+        if walk_travel:
+            count = clips["Walk"][1]
+            two_cycles = [step % count for step in range(2 * count + 1)]
+            add("Walk", "原寸散步 · 向左", "1× walk left", two_cycles, zoom=1)
+            add("Walk", "原寸散步 · 向右", "1× walk right", two_cycles, reverse=True, zoom=1)
+        add("Idle", "眼睛跟随鼠标", "Following the cursor", [0, 0, 0], hold=530,
+            cursor_positions=[(316, 68), (548, 65), (540, 236)])
+        blink = list(range(clips["Blink"][1]))
+        double_blink = blink + [0] * round(300 / clips["Blink"][2]) + blink
+        add("Blink", "两连眨", "Double blink", double_blink, cursor_positions=[(540, 68)] * len(double_blink))
+        add("Look", "抬头张望", "Looking around")
+        add("Read", "双爪捧书", "Reading")
+        add("HighSniff", "站着嗅闻", "Sniffing")
+        add("Sniff", "贴地嗅闻", "Sniffing the ground")
+        add("Treat", "叼起骨头", "Picking up a bone")
+        add("Scratch", "挠两下痒", "Scratching twice")
+        add("Wag", "伏低摇尾", "Play bow")
+        add("Bark", "扩展动作 · 汪一声", "Bonus bark")
+        add("Lick", "舔一下", "Licking")
+        add("PawPrints", "交替留下爪印", "Alternating paw prints")
+        add("Rest", "趴一会儿", "Resting", hold=850)
+        add("Depart", "转身走远", "Walking away")
+        if "Arrive" in clips:
+            add("Arrive", "从斜上方跑回来", "Running back diagonally")
+        else:
+            add("Depart", "从远处跑回来", "Coming back", list(reversed(range(clips["Depart"][1]))))
+        add("Settle", "趴下打盹", "Settling down", reverse=True)
+        add("Sleep", "趴下打盹", "Napping", [0] * 20, reverse=True)
     color_sample = Image.new("RGB", (WIDTH, HEIGHT * 8))
     for index in range(8):
         color_sample.paste(images[index * (len(images) - 1) // 7], (0, index * HEIGHT))
     palette = color_sample.quantize(colors=248, method=Image.Quantize.MEDIANCUT)
     gifs = [image.quantize(palette=palette, dither=Image.Dither.NONE) for image in images]
-    gifs[0].save(ROOT / "Rover-Preview.gif", save_all=True, append_images=gifs[1:], duration=delays, loop=0, optimize=True)
+    output = ROOT / ("Rover-Demo.gif" if demo else "Rover-Preview.gif")
+    gifs[0].save(output, save_all=True, append_images=gifs[1:], duration=delays, loop=0, optimize=True)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--demo", action="store_true", help="Make Rover-Demo.gif for the README and release")
+    main(demo=parser.parse_args().demo)
