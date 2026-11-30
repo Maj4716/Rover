@@ -290,7 +290,7 @@ def stepped_paw(scene, start, target, yaw, phase, lift, floor_y, target_floor):
     return scene.root.T @ foot
 
 
-def draw_hind_leg(scene, hip, bend, paw, radii, gait_pose, walk_pose):
+def draw_hind_leg(scene, hip, bend, paw, radii, gait_pose):
     if not gait_pose:
         scene.swept_limb(hip, bend, paw, radii, .104)
         return
@@ -304,18 +304,18 @@ def draw_hind_leg(scene, hip, bend, paw, radii, gait_pose, walk_pose):
     lower_midpoint = (midpoint + 2 * lower + paw) / 4
 
     flex = ease((paw[1] - .133) / .19)
-    stifle = hip + vec(0, -.200 + .046 * flex + .018 * walk_pose, .267 + .36 * (paw[2] + .50) - .025 * walk_pose)
+    stifle = hip + vec(0, -.200 + .046 * flex + .014 * gait_pose, .267 + .36 * (paw[2] + .50) - .027 * gait_pose)
     hock = mix(stifle, paw, .63)
-    rear_edge = mix(paw[2], min(stifle[2], paw[2]), walk_pose)
-    hock[2] = min(hock[2] - .193 - .055 * flex, rear_edge - .147 - .035 * flex) - .026 * walk_pose
+    rear_edge = mix(paw[2], min(stifle[2], paw[2]), gait_pose)
+    hock[2] = min(hock[2] - .200 - .055 * flex, rear_edge - .129 - .035 * flex) - .021 * gait_pose
     joint = mix(midpoint, hock, gait_pose)
 
     r0, r1, r2 = radii
     upper_radius, lower_radius = mix(r0, r1, split), mix(r1, r2, split)
-    hock_radius = mix(mix(upper_radius, lower_radius, split), mix(.071, .141, walk_pose), gait_pose)
-    stifle_radius = r0 * mix(.82, .92, walk_pose)
-    shin_radius = mix(.053, .131, walk_pose)
-    ankle_radius = mix(.065, .120, walk_pose)
+    hock_radius = mix(mix(upper_radius, lower_radius, split), mix(.071, .141, gait_pose), gait_pose)
+    stifle_radius = r0 * mix(.82, .92, gait_pose)
+    shin_radius = mix(.053, .131, gait_pose)
+    ankle_radius = mix(.065, .120, gait_pose)
     scene.swept_limb(hip, mix(thigh_midpoint, stifle, gait_pose), joint,
                      (r0, mix(upper_radius, stifle_radius, gait_pose), hock_radius), .104)
     scene.swept_limb(joint, mix(lower_midpoint, (hock + paw) / 2, gait_pose), paw,
@@ -388,7 +388,7 @@ def compose(state, time, live_eyes=False):
     gait = 2 * pi * cycle
     crossing_desktop = state in ("Walk", "Stand")
     walk_pose = stand if crossing_desktop else 0.
-    hind_walk_pose = stand if state == "Arrive" else walk_pose
+    hind_gait_pose = stand if state in DEPTH_STATES else walk_pose
     stride = walk_pose
     if state == "Depart":
         stride = ease((time - DEPART_TURN_END) / .08)
@@ -414,7 +414,7 @@ def compose(state, time, live_eyes=False):
     hip_z, shoulder_z, rear_z, front_z = (-.38, .31, -.38, .45) if treating else (-.458, .356, -.450, .494)
     hip = mix(vec(-.017, .350, -.322), vec(0, .862, hip_z), stand)
     hip = mix(hip, vec(0, .239, -.33), rest)
-    hip[1] -= .164 * hind_walk_pose
+    hip[1] -= .266 * hind_gait_pose
     shoulder = mix(vec(0, .868, .295), vec(0, .844, shoulder_z), stand)
     shoulder = mix(shoulder, vec(0, .468, .555), max(sniff, .86 * bow, .90 * collect))
     shoulder = mix(shoulder, vec(0, .269, .432), rest)
@@ -488,7 +488,6 @@ def compose(state, time, live_eyes=False):
     grip = ease(read / .63)
     contact = []
     print_spots = []
-    gait_pose = stand if state == "Depart" else hind_walk_pose
     for side in (-1, 1):
         phase, fore_phase = limb_phases(cycle, side)
         shift = lift = fore_shift = fore_lift = 0.
@@ -529,10 +528,10 @@ def compose(state, time, live_eyes=False):
             rear = mix(rear, touch - toe, far_scratch)
             knee = mix(knee, vec(.422, .618, .203), far_scratch)
         rear_radii = (.164, .115, .108) if side < 0 else (.134 - .007 * seated, .100, .104)
-        rear_start = haunch + (vec(0, .056, -.074) if side < 0 else vec(0, .029, -.097)) + vec(0, 0, .068 * depart_turn)
-        rear_start[2] -= .194 * hind_walk_pose
-        rear_radii = (mix(rear_radii[0], .199 if side < 0 else .183, hind_walk_pose), *rear_radii[1:])
-        draw_hind_leg(scene, rear_start, knee, rear + vec(0, .032, -.052), rear_radii, gait_pose, hind_walk_pose)
+        rear_start = haunch + (vec(0, .056, -.074) if side < 0 else vec(0, .029, -.097))
+        rear_start[2] -= .240 * hind_gait_pose
+        rear_radii = (mix(rear_radii[0], .199 if side < 0 else .183, hind_gait_pose), *rear_radii[1:])
+        draw_hind_leg(scene, rear_start, knee, rear + vec(0, .032, -.052), rear_radii, hind_gait_pose)
         make_paw(scene, rear, rear_axes, size=rear_size, length=rear_length)
         contact.append(rear)
 
