@@ -35,7 +35,7 @@ Rover 默认静坐，偶尔转眼、眨眼或抖耳朵。单次眨眼用时 0.35
 | [00:40 横叼骨头](https://www.bilibili.com/video/BV1cynzzEEz9/?t=40) | 从脚边叼起骨头，抬头横叼，随后转到身后放下 |
 | [01:01 张嘴伸舌](https://www.youtube.com/watch?v=rjy53IOsC4U&t=61s) | 下颌张开，粉色舌头伸到鼻尖前再收回 |
 | [01:06 抬头](https://www.youtube.com/watch?v=rjy53IOsC4U&t=66s) | 瞳孔先抬起，下巴跟着上扬，耳朵晚一点摆回 |
-| [01:11 转身走远](https://www.youtube.com/watch?v=rjy53IOsC4U&t=71s) | 转向画面深处，四腿交替迈步，垂尾缩小后收进托盘 |
+| [01:11 转身走远](https://www.youtube.com/watch?v=rjy53IOsC4U&t=71s) | 转向画面深处，躯干保持与走进时相近的水平姿态，四腿交替迈步，垂尾缩小后收进托盘 |
 | [02:23 眨眼](https://www.youtube.com/watch?v=rjy53IOsC4U&t=143s) | 上眼皮盖过眼白，短暂停顿后睁开 |
 
 `source` 包含 C# 源码、动画图集和渲染脚本。退出桌宠后，在 PowerShell 中运行 `./source/build.ps1` 可重新生成 `Rover.exe`。装有 Python、NumPy、Numba 和 Pillow 时，运行 `./source/build.ps1 -RenderArtwork` 可依次生成图集、EXE 和预览 GIF。

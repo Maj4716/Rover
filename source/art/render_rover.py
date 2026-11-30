@@ -390,6 +390,15 @@ def compose(state, time, live_eyes=False):
     shoulder[1] += .028 * bark
     hip[1] += .06 * high_sniff
     shoulder[1] += .26 * high_sniff
+    shoulder_drop = 0.
+    if state == "Depart":
+        # Keep the torso's rise on screen consistent with the opposite heading on arrival.
+        torso = shoulder - hip
+        depart_rise = VIEW_Y @ (scene.root @ torso)
+        arrive_rise = VIEW_Y @ (ry(ARRIVE_YAW) @ torso)
+        shoulder_drop = .5 * stand * (depart_rise - arrive_rise) / VIEW_Y[1]
+        hip[1] += shoulder_drop
+        shoulder[1] -= shoulder_drop
     head = mix(vec(-.013, 1.523, .423), vec(-.005, 1.512, .432), stand)
     head = mix(head, vec(-.024, .606 + .037 * sin(sniff_wave), .731 + .035 * sin(sniff_wave - .60)), sniff)
     head = mix(head, vec(-.005, .817 + .043 * sin(sniff_wave), .660), high_sniff)
@@ -399,6 +408,7 @@ def compose(state, time, live_eyes=False):
                 .029 * wag + .060 * treat + .040 * lick)
     head = mix(head, vec(.004, .563, .720), collect)
     head += vec(.05, .02, -.06) * put_back
+    head[1] -= shoulder_drop
     head[2] += .072 * approach
     pitch = .027 + .045 * stand + .540 * sniff + .607 * high_sniff + .216 * read + .04 * treat
     pitch += .029 * page_turn + .030 * treat * sin(17 * pi * time) - .115 * greet - .228 * look_up
