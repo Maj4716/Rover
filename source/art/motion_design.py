@@ -6,10 +6,10 @@ from typing import NamedTuple
 
 PIXELS_PER_UNIT = 36
 SIT_YAW, WALK_YAW = -.55, -.97
-DEPART_YAW, ARRIVE_YAW, DEPART_TURN_END = -2.71, -.35, .39
+DEPART_YAW, ARRIVE_YAW, DEPART_TURN_END = -2.71, .43, .39
 WALK_FRAMES, WALK_DELAY, WALK_TRAVEL = 16, 50, 32
 BLINK_DELAY = 50
-HOLDS = {"HighSniff": (8, 21, 4), "Sniff": (8, 17, 3), "Read": (10, 17, 4)}
+HOLDS = {"HighSniff": (8, 21, 1), "Sniff": (8, 17, 1), "Read": (10, 17, 4)}
 STANCE = .625
 WALK_STRIDE = WALK_TRAVEL * STANCE / (abs(sin(WALK_YAW)) * PIXELS_PER_UNIT)
 DEPTH_GROUND = 89

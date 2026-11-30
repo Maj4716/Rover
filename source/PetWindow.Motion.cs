@@ -623,6 +623,8 @@ namespace RoverPet
             {
                 long now = clock.ElapsedMilliseconds;
                 Touch(now);
+                if (art.HasClip("Arrive"))
+                    facingRight = false;
                 Begin("Arrive", now);
                 RenderFrame(now);
                 Show();

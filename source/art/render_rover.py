@@ -35,6 +35,7 @@ LOOPS = {"Walk"}
 DEPTH_STATES = {"Depart", "Arrive"}
 STEP_UP_STATES = {"Stand", "Sniff", "HighSniff", "Lick", "Depart", "Arrive"}
 REST_YAW = SIT_YAW - .10
+BOOK_SCALE = .93
 LIVE_EYES = {"Idle", "Blink", "Wink", "EarFlick", "Tilt", "Rest", "RestBlink"}
 BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]])
 ORDERED = np.tile(BAYER - 7.5, (HEIGHT // 4, WIDTH // 4))
@@ -173,6 +174,12 @@ def make_paw(scene, center, axes, pads=False, size=1., length=1., pad_material=P
             scene.ell(at(toe * .066, -.071, .144 - abs(toe) * .015), size * np.array([.026, .015, .028]), pad_material, axes)
 
 
+def ear_tip(side, fold, folded_ears, sniff_pose):
+    return vec(side * ((.640 if side < 0 else .516) + .158 * fold + .050 * folded_ears),
+               (-.297 - .028 * sniff_pose if side < 0 else -.312) + .133 * fold + .162 * folded_ears,
+               .035 + .21 * fold)
+
+
 def make_face(scene, center, axes, scale, swing, pant, lick, hanging_tongue, flick, folded_ears, turned, sniff_pose):
     def at(x, y, z):
         return center + axes @ (scale * vec(x, y, z))
@@ -207,9 +214,7 @@ def make_face(scene, center, axes, scale, swing, pant, lick, hanging_tongue, fli
         hinge = center + axes @ vec(side * (.430 - side * .014), .170, -.035 - .08 * fold)
         edge = center + axes @ vec(side * ((.602 if side < 0 else .494) + .128 * fold), -.074 - .008 * side + .075 * fold,
                                   -.012 + .18 * fold)
-        tip = center + axes @ vec(side * ((.640 if side < 0 else .516) + .158 * fold + .050 * folded_ears),
-                                 (-.297 - .028 * sniff_pose if side < 0 else -.312) + .133 * fold + .162 * folded_ears,
-                                 .035 + .21 * fold)
+        tip = center + axes @ ear_tip(side, fold, folded_ears, sniff_pose)
         breadth = 1 + .20 * turned
         scene.limb(root, hinge, .092 * breadth, .062, EAR, .052, 1.66, EAR_SHAPE)
         scene.limb(hinge, edge, (.116 if side < 0 else .097) * breadth, .057, EAR, .055, 1.53, EAR_SHAPE)
@@ -280,6 +285,34 @@ def stepped_paw(scene, start, target, yaw, phase, lift, floor_y, target_floor):
     return scene.root.T @ foot
 
 
+def draw_hind_leg(scene, hip, bend, paw, radii, gait_pose):
+    if not gait_pose:
+        scene.swept_limb(hip, bend, paw, radii, .069)
+        return
+
+    # Split the original sweep so the contours can morph into the bent leg.
+    control = 2 * bend - .5 * (hip + paw)
+    split = .65
+    upper, lower = mix(hip, control, split), mix(control, paw, split)
+    midpoint = mix(upper, lower, split)
+    thigh_midpoint = (hip + 2 * upper + midpoint) / 4
+    lower_midpoint = (midpoint + 2 * lower + paw) / 4
+
+    flex = ease((paw[1] - .133) / .19)
+    stifle = hip + vec(0, -.200 + .046 * flex, .267 + .36 * (paw[2] + .50))
+    hock = mix(stifle, paw, .63)
+    hock[2] = min(hock[2] - .193 - .055 * flex, paw[2] - .147 - .035 * flex)
+    joint = mix(midpoint, hock, gait_pose)
+
+    r0, r1, r2 = radii
+    upper_radius, lower_radius = mix(r0, r1, split), mix(r1, r2, split)
+    hock_radius = mix(mix(upper_radius, lower_radius, split), .071, gait_pose)
+    scene.swept_limb(hip, mix(thigh_midpoint, stifle, gait_pose), joint,
+                     (r0, mix(upper_radius, r0 * .82, gait_pose), hock_radius), .069)
+    scene.swept_limb(joint, mix(lower_midpoint, (hock + paw) / 2, gait_pose), paw,
+                     (hock_radius, mix(lower_radius, .053, gait_pose), mix(r2, .065, gait_pose)), .004 + .030 * gait_pose)
+
+
 def compose(state, time, live_eyes=False):
     blink = cue(time, .06, .31, .55, .86) if state in ("Blink", "RestBlink") else 0.
     wink = pose_amount(state, "Wink", time, .30, .63, .91, .09)
@@ -321,6 +354,7 @@ def compose(state, time, live_eyes=False):
         stand = .86 * wag
     depart_turn = ease((time - .11) / (DEPART_TURN_END - .11)) if state == "Depart" else 0.
     approach = 1 - ease((time - .67) / .33) if state == "Arrive" else 0.
+    arrive_heading = 1 - ease((time - .77) / .23) if state == "Arrive" else 0.
     if state == "Depart":
         stand = ease(time / .23)
     elif state == "Arrive":
@@ -346,7 +380,7 @@ def compose(state, time, live_eyes=False):
     if state == "Lick":
         yaw = mix(yaw, -.12, stand)
     elif state == "Arrive":
-        yaw = mix(yaw, ARRIVE_YAW, approach)
+        yaw = mix(yaw, ARRIVE_YAW, arrive_heading)
     yaw = mix(yaw, PRESS_YAW, tracks)
     yaw = mix(yaw, DEPART_YAW, depart_turn)
     scene = Scene(yaw)
@@ -366,7 +400,7 @@ def compose(state, time, live_eyes=False):
     head = mix(head, vec(-.005, .817 + .043 * sin(sniff_wave), .660), high_sniff)
     head = mix(head, vec(-.037, .951, .754), .68 * bow)
     head = mix(head, mix(vec(-.020, .942, .702), vec(-.025, .421, .790), sleep), rest)
-    head += vec(.037 * greet + .046 * scratch, -.048 * read - .030 * treat + .047 * look_up + .047 * bark,
+    head += vec(.037 * greet + .064 * scratch, -.048 * read - .030 * treat + .047 * look_up + .047 * bark - .046 * scratch,
                 .029 * wag + .060 * treat + .040 * lick)
     head = mix(head, vec(.004, .563, .720), collect)
     head = mix(head, vec(.158, .720, -.105), put_back)
@@ -376,13 +410,19 @@ def compose(state, time, live_eyes=False):
     pitch += .415 * collect + .39 * put_back
     pitch += .164 * sleep - .154 * bark - .103 * lick + .081 * tracks + .034 * bow
     head_yaw = .297 + .190 * stand + .119 * sniff + .190 * rest + .144 * wag
-    head_yaw += .085 * scratch + read * (-.198 + .027 * read_wave) - .56 * look + .108 * look_up + 1.15 * behind
-    head_yaw = mix(head_yaw, -yaw, stand if state == "Lick" else approach)
+    head_yaw += .160 * scratch + read * (-.198 + .027 * read_wave) - .56 * look + .108 * look_up + 1.15 * behind
+    if state == "Lick":
+        head_yaw = mix(head_yaw, -yaw, stand)
+    elif state == "Arrive":
+        head_yaw = mix(head_yaw, .018, arrive_heading)
     head_yaw = mix(head_yaw, -yaw, .84 * treat) + 1.52 * put_back
     head_yaw = mix(head_yaw, .06, depart_turn)
-    roll = -.017 + .116 * greet - .202 * scratch + .194 * tilt - .084 * look_up - .106 * sleep
+    roll = -.017 + .116 * greet - .263 * scratch + .194 * tilt - .084 * look_up - .106 * sleep
     head_axes = ry(head_yaw) @ rx(pitch) @ rz(roll)
     head_scale = HEAD_SCALE * (1 - .078 * stand) * (1 - .182 * depart_turn)
+    ears = .38 * greet * sin(12 * pi * time - .26) + .21 * wag * sin(10 * pi * time - .45)
+    ears += .17 * sniff * sin(sniff_wave - .48) + .23 * scratch * sin(28 * pi * time) + .14 * stride * sin(2 * gait)
+    ears += .39 * ear_lag + .20 * behind - .21 * sleep - .24 * depart_turn
 
     # A thin taper falls toward the paws in the sit and points upward in a bow.
     tail_start = hip + vec(0, -.050 + .104 * stand + .034 * rest, -.233)
@@ -419,6 +459,7 @@ def compose(state, time, live_eyes=False):
     grip = ease(read / .63)
     contact = []
     print_spots = []
+    gait_pose = stand if crossing_desktop or state in DEPTH_STATES else 0.
     for side in (-1, 1):
         phase, fore_phase = limb_phases(cycle, side)
         shift = lift = fore_shift = fore_lift = 0.
@@ -447,16 +488,21 @@ def compose(state, time, live_eyes=False):
             rear = depth_paw(scene, rear, state, perspective, cycle, phase, stride, floor_y)
         knee = mix(haunch + vec(side * (.106 if side < 0 else .022), -.105, .151 if side < 0 else .104),
                    haunch + vec(side * .051, -.307, .145), stand)
-        if side == 1:
-            rear = mix(rear, vec(.50, .60 + .09 * sin(22 * pi * time), .16), scratch)
-            knee = mix(knee, vec(.40, .44, .26), scratch)
+        far_scratch = scratch if side > 0 else 0.
+        rear_size = mix(1.09, 1.04, stand)
+        rear_length = mix(1.58 if side < 0 else 1.13, 1.07, max(stand, rest, .74 * far_scratch))
+        rear_axes = ry(side * mix(.40, .089, max(stand, rest)) + .32 * far_scratch) @ rx(-1.06 * far_scratch)
+        if far_scratch:
+            ear = head + head_axes @ ear_tip(1, 1.01 * ears, 0., 0.)
+            lift_tap = .5 + .5 * sin(22 * pi * time)
+            toe = rear_axes @ (rear_size * vec(0, -.012, .201 * rear_length))
+            touch = ear + vec(.019, -.125 * (1 - lift_tap), .022)
+            rear = mix(rear, touch - toe, far_scratch)
+            knee = mix(knee, vec(.422, .618, .203), far_scratch)
         rear_radii = (.164, .115, .108) if side < 0 else (.134 - .007 * seated, .100, .104)
         rear_start = haunch + (vec(0, .056, -.074) if side < 0 else vec(0, .029, -.097)) + vec(0, 0, .068 * depart_turn)
-        scene.swept_limb(rear_start, knee, rear + vec(0, .032, -.052), rear_radii, .069)
-        rear_length = mix(1.58 if side < 0 else 1.13, 1.07, max(stand, rest, .74 * scratch))
-        far_scratch = scratch if side > 0 else 0.
-        rear_axes = ry(side * mix(.40, .089, max(stand, rest)) + .32 * far_scratch) @ rx(-1.06 * far_scratch)
-        make_paw(scene, rear, rear_axes, size=mix(1.09, 1.04, stand), length=rear_length)
+        draw_hind_leg(scene, rear_start, knee, rear + vec(0, .032, -.052), rear_radii, gait_pose)
+        make_paw(scene, rear, rear_axes, size=rear_size, length=rear_length)
         contact.append(rear)
 
         upper = shoulder + vec(side * .149, -.039, .060)
@@ -478,7 +524,7 @@ def compose(state, time, live_eyes=False):
         if perspective and stride:
             front = depth_paw(scene, front, state, perspective, cycle, fore_phase, stride, floor_y)
         flip = float(side < 0) * page_turn
-        hand = vec(side * (.34 - .046 * flip) - .044, volume[1] - .138 + .184 * flip, volume[2] - .051 + .024 * flip)
+        hand = vec(side * (.363 - .049 * flip) - .044, volume[1] - .149 + .184 * flip, volume[2] - .056 + .024 * flip)
         wrist = mix(front, hand, grip)
         raised_palm = vec(side * .34, .82, .92)
         wrist = mix(wrist, raised_palm, tracks)
@@ -498,7 +544,7 @@ def compose(state, time, live_eyes=False):
 
     if read > .024:
         leaf = ease((time - .423) / .174)
-        add_book(scene, volume, .86 * read ** .45, leaf)
+        add_book(scene, volume, BOOK_SCALE * read ** .45, leaf)
     if state == "Treat" and 0 < time < 1:
         pick = ease((time - .10) / .22)
         release = ease((time - .86) / .07)
@@ -514,9 +560,6 @@ def compose(state, time, live_eyes=False):
                 read * (.368 + .042 * page_turn))
     if state == "Look":
         blink = max(blink, .87 * cue(time, .327, .417, .52, .72))
-    ears = .38 * greet * sin(12 * pi * time - .26) + .21 * wag * sin(10 * pi * time - .45)
-    ears += .17 * sniff * sin(sniff_wave - .48) + .23 * scratch * sin(28 * pi * time) + .14 * stride * sin(2 * gait)
-    ears += .39 * ear_lag + .20 * behind - .21 * sleep - .24 * depart_turn
     gaze_x = NEUTRAL_GAZE[0] - .40 * eye_lead + .269 * behind + read * (-.473 + .038 * read_wave) - .099 * tracks
     gaze_y = NEUTRAL_GAZE[1] + .563 * look_up - .385 * read - .518 * sniff - .500 * high_sniff - .05 * treat
     gaze_y += .09 * greet - .32 * tracks
