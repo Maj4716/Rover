@@ -646,7 +646,7 @@ namespace RoverPet
             int frame = ShownFrame(now);
             int delay = Math.Max(1, clip.FrameDelay * 3 / 5);
             DepthFrame? position = art.DepthAt(clip.First + frame);
-            int matched = motion == "Depart" && frame > .39 * (clip.Count - 1) && position.HasValue && art.HasClip("Arrive")
+            int matched = motion == "Depart" && frame > .30 * (clip.Count - 1) && position.HasValue && art.HasClip("Arrive")
                 ? MatchingDepthFrame("Arrive", position.Value)
                 : -1;
             if (matched >= 0)
