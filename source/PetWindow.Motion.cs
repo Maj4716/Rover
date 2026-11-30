@@ -19,10 +19,13 @@ namespace RoverPet
             }
         }
 
-        private static readonly string[] IdleActions = { "Look", "LookBehind", "Sniff", "HighSniff", "Read", "Scratch", "Wag", "PawPrints" };
+        private static readonly string[] IdleActions =
+        {
+            "Look", "LookBehind", "Sniff", "HighSniff", "Read", "Scratch", "Wag", "PawPrints", "Wink", "EarFlick", "Tilt"
+        };
         private static readonly string[] RareIdleActions = { "Treat", "Lick" };
-        private static readonly string[] SmallActions = { "Wink", "EarFlick", "Tilt" };
         private const int NapAfter = 4 * 60 * 1000;
+        private const int AutomaticActionInterval = 15 * 60 * 1000;
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly Random random = new Random();
         private Clip clip;
@@ -32,6 +35,7 @@ namespace RoverPet
         private bool skipHold;
         private int frameDelay;
         private bool facingRight;
+        private bool exitRequested;
         private PendingAction menuRequest;
         private PendingAction clickRequest;
         private string bubble;
@@ -39,9 +43,7 @@ namespace RoverPet
         private long nextBlink;
         private bool secondBlink;
         private string lastIdleAction;
-        private bool autonomousSniff;
-        private long nextSmall;
-        private long nextIdle;
+        private long nextAutomaticAction;
         private long lastActive;
 
         private long clickDeadline;
@@ -60,6 +62,7 @@ namespace RoverPet
         public bool IsNapping { get { return motion == "Settle" || motion == "Drowse" || motion == "Sleep"; } }
         public bool IsResting { get { return motion == "LieDown" || motion == "Rest" || motion == "RestBlink"; } }
         public bool IsLeaving { get { return motion == "Depart" || motion == "LeaveDuringArrival"; } }
+        internal bool IsExiting { get { return exitRequested; } }
         private bool IsEntering { get { return motion == "Arrive" || motion == "TurnBack"; } }
         private bool IsWalking { get { return motion == "Stand" || motion == "Walk" || motion == "SitDown"; } }
         private bool IsWaking { get { return motion == "Wake" || motion == "WakeRest" || motion == "WakeDrowse"; } }
@@ -90,7 +93,6 @@ namespace RoverPet
             }
             reversed = source != state && state != "TapBlink";
             skipHold = false;
-            autonomousSniff = false;
             clip = art.GetClip(source);
             frameDelay = state == "TapBlink" ? 33 : clip.FrameDelay;
             motion = state;
@@ -114,18 +116,11 @@ namespace RoverPet
             UpdateTimerInterval();
         }
 
-        private void ScheduleIdle(long now)
-        {
-            secondBlink = false;
-            nextBlink = now + random.Next(3700, 7701);
-            nextSmall = now + random.Next(11000, 23001);
-            nextIdle = now + random.Next(40000, 90001);
-        }
-
         private void Touch(long now)
         {
             lastActive = now;
-            ScheduleIdle(now);
+            secondBlink = false;
+            nextBlink = now + random.Next(3700, 7701);
         }
 
         private void Say(string message, long now, int duration)
@@ -150,7 +145,7 @@ namespace RoverPet
                 CommitSingleClick();
 
             AdvanceMotion(now);
-            if (Visible)
+            if (!IsDisposed && Visible)
                 RenderFrame(now);
         }
 
@@ -163,13 +158,17 @@ namespace RoverPet
 
         private void AdvanceMotion(long now)
         {
-            if (motion == "Idle" || motion == "Rest")
+            if (motion == "Idle" || motion == "Rest" || motion == "Sleep")
             {
-                if (!held && !menu.Visible && clickDeadline == 0 && !RunQueued(now))
+                if (held || menu.Visible || clickDeadline != 0)
+                    return;
+                if (motion != "Sleep" && RunQueued(now))
+                    return;
+                if (!StartAutomaticAction(now) && motion != "Sleep")
                     StartIdleAction(now);
                 return;
             }
-            if (motion == "Sleep" || (held && IsWalking))
+            if (held && IsWalking)
                 return;
 
             long elapsed = now - began;
@@ -224,16 +223,14 @@ namespace RoverPet
                     menuRequest = null;
                     timer.Stop();
                     Hide();
+                    if (exitRequested)
+                    {
+                        Close();
+                        break;
+                    }
                     Begin("Idle", now);
                     break;
                 default:
-                    if (autonomousSniff && Options.AutoPlay && !held && !menu.Visible && clickDeadline == 0
-                        && clickRequest == null && menuRequest == null && random.Next(100) < 35)
-                    {
-                        lastIdleAction = "Treat";
-                        StartAction("Treat", null, now);
-                        break;
-                    }
                     Begin("Idle", now);
                     RunQueued(now);
                     break;
@@ -252,28 +249,25 @@ namespace RoverPet
                 Begin(motion == "Rest" ? "RestBlink" : "Blink", now);
                 secondBlink = !secondBlink && random.Next(10) < 3;
                 nextBlink = now + (secondBlink ? clip.Duration + 300 : random.Next(4150, 8551));
-                return;
             }
-            if (motion == "Rest" || secondBlink)
-                return;
-            if (now >= nextIdle)
+        }
+
+        private bool StartAutomaticAction(long now)
+        {
+            if (exitRequested || !Visible || now < nextAutomaticAction || (!Options.AutoPlay && !Options.Roam))
+                return false;
+            nextAutomaticAction = now + AutomaticActionInterval;
+            if (Options.Roam && motion == "Idle" && (!Options.AutoPlay || random.Next(3) == 0) && StartWalk(now))
             {
-                nextIdle = now + random.Next(40000, 90001);
-                if (Options.Roam && (!Options.AutoPlay || random.Next(3) == 0) && StartWalk(now))
-                    return;
-                if (Options.AutoPlay)
-                {
-                    lastIdleAction = NextIdleAction();
-                    Begin(lastIdleAction, now);
-                    autonomousSniff = lastIdleAction == "Sniff";
-                    return;
-                }
+                Touch(now);
+                Say(null, now, 0);
+                return true;
             }
-            if (Options.AutoPlay && now >= nextSmall)
-            {
-                nextSmall = now + random.Next(11000, 23001);
-                Begin(SmallActions[random.Next(SmallActions.Length)], now);
-            }
+            if (!Options.AutoPlay)
+                return false;
+            lastIdleAction = NextIdleAction();
+            QueueAction(lastIdleAction, null, false, now);
+            return true;
         }
 
         private string NextIdleAction()
@@ -478,8 +472,14 @@ namespace RoverPet
 
         private void RequestAction(string action, string line, bool direct)
         {
+            if (exitRequested)
+                return;
             ShowPet();
-            long now = clock.ElapsedMilliseconds;
+            QueueAction(action, line, direct, clock.ElapsedMilliseconds);
+        }
+
+        private void QueueAction(string action, string line, bool direct, long now)
+        {
             clickDeadline = 0;
             Touch(now);
             var request = new PendingAction(action, line);
@@ -507,7 +507,6 @@ namespace RoverPet
             int frame = ShownFrame(now);
             motion = "ReturnToIdle";
             skipHold = true;
-            autonomousSniff = false;
             reversed = frame < clip.Count - 1 - frame;
             frameDelay = Math.Max(1, clip.FrameDelay * 2 / 5);
             began = now - (reversed ? clip.Count - 1 - frame : frame) * frameDelay;
@@ -568,6 +567,8 @@ namespace RoverPet
 
         private void WakeOnly(long now)
         {
+            if (exitRequested)
+                return;
             clickDeadline = 0;
             Touch(now);
             StartWake(now);
@@ -593,6 +594,8 @@ namespace RoverPet
 
         public void ToggleVisible()
         {
+            if (exitRequested)
+                return;
             if (!Visible || IsLeaving)
                 ShowPet();
             else if (IsEntering)
@@ -619,13 +622,13 @@ namespace RoverPet
 
         private void ShowPet()
         {
+            if (exitRequested)
+                return;
             if (!Visible)
             {
                 long now = clock.ElapsedMilliseconds;
                 Touch(now);
-                if (art.HasClip("Arrive"))
-                    facingRight = false;
-                Begin("Arrive", now);
+                BeginArrival(now);
                 RenderFrame(now);
                 Show();
                 timer.Start();
@@ -637,6 +640,31 @@ namespace RoverPet
                 RenderFrame(now);
             }
             BringToFront();
+        }
+
+        private void BeginArrival(long now)
+        {
+            if (art.HasClip("Arrive"))
+                facingRight = false;
+            Begin("Arrive", now);
+        }
+
+        private void BeginExit(long now)
+        {
+            exitRequested = true;
+            if (held && IsWalking)
+                began += Math.Max(0, now - pressedAt);
+            held = false;
+            dragging = false;
+            Capture = false;
+            clickDeadline = 0;
+            clickRequest = null;
+            menuRequest = null;
+            menu.Close();
+            Say(null, now, 0);
+            if (!IsLeaving)
+                QueueAction("Depart", null, true, now);
+            timer.Start();
         }
 
         private void ReturnFromDeparture(long now)

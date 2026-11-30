@@ -68,14 +68,10 @@ namespace RoverPet
                 initial.Y += GroundOffsetAt(sprite.Size, initialDpi, LegacyGroundY) - groundOffset;
             Location = OnWorkArea(initial, work, options.Placement == null);
             docked = Top + groundOffset == work.Bottom;
-            lastActive = clock.ElapsedMilliseconds;
-            ScheduleIdle(lastActive);
-            Begin("Idle", lastActive);
-            if (options.Placement == null && !options.Position.HasValue)
-                Say("嘿，我是 Rover！", lastActive, 2650);
+            Begin("Idle", clock.ElapsedMilliseconds);
 
             menu = new RoverMenu(this);
-            tray = new NotifyIcon { Icon = art.Icon, Text = WindowTitle, ContextMenuStrip = menu, Visible = true };
+            tray = new NotifyIcon { Icon = art.Icon, Text = "Rover", ContextMenuStrip = menu, Visible = true };
             tray.MouseDoubleClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowPet(); };
             timer = new Timer { Interval = 50 };
             timer.Tick += delegate { Tick(); };
@@ -101,7 +97,16 @@ namespace RoverPet
             int actualDpi = Native.WindowDpi(Handle, dpi);
             if (actualDpi != dpi)
                 ApplyDpi(actualDpi, Bounds);
-            RenderFrame(clock.ElapsedMilliseconds);
+            long now = clock.ElapsedMilliseconds;
+            if (!exitRequested)
+            {
+                Touch(now);
+                nextAutomaticAction = now + AutomaticActionInterval;
+                BeginArrival(now);
+                if (Options.Placement == null && !Options.Position.HasValue)
+                    Say("嘿，我是 Rover！", now, 2650);
+            }
+            RenderFrame(now);
             timer.Start();
         }
 
@@ -372,7 +377,7 @@ namespace RoverPet
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button != MouseButtons.Left)
+            if (exitRequested || e.Button != MouseButtons.Left)
                 return;
             BeginPress(Cursor.Position);
             Capture = true;
@@ -415,6 +420,8 @@ namespace RoverPet
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+            if (exitRequested)
+                return;
             if (e.Button == MouseButtons.Right && !held)
             {
                 clickDeadline = 0;
@@ -509,14 +516,16 @@ namespace RoverPet
         public void ToggleAutoPlay()
         {
             Options.AutoPlay = !Options.AutoPlay;
-            Touch(clock.ElapsedMilliseconds);
+            long now = clock.ElapsedMilliseconds;
+            Touch(now);
+            nextAutomaticAction = now + AutomaticActionInterval;
             Options.Save();
         }
 
         public void ToggleRoam()
         {
             Options.Roam = !Options.Roam;
-            ScheduleIdle(clock.ElapsedMilliseconds);
+            nextAutomaticAction = clock.ElapsedMilliseconds + AutomaticActionInterval;
             Options.Save();
         }
 
@@ -615,12 +624,18 @@ namespace RoverPet
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             base.OnFormClosing(e);
-            if (!e.Cancel)
+            if (e.Cancel)
+                return;
+            if (e.CloseReason == CloseReason.UserClosing && Visible)
             {
-                timer.Stop();
-                SavePosition();
-                tray.Visible = false;
+                e.Cancel = true;
+                if (!exitRequested)
+                    BeginExit(clock.ElapsedMilliseconds);
+                return;
             }
+            timer.Stop();
+            SavePosition();
+            tray.Visible = false;
         }
 
         protected override void Dispose(bool disposing)

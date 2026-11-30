@@ -4,11 +4,11 @@ using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Rover Desktop Pet")]
+[assembly: AssemblyTitle("Rover")]
 [assembly: AssemblyDescription("XP-inspired golden puppy for the Windows desktop")]
-[assembly: AssemblyProduct("Rover 桌宠")]
-[assembly: AssemblyVersion("1.9.7.0")]
-[assembly: AssemblyFileVersion("1.9.7.0")]
+[assembly: AssemblyProduct("Rover")]
+[assembly: AssemblyVersion("1.9.8.0")]
+[assembly: AssemblyFileVersion("1.9.8.0")]
 
 namespace RoverPet
 {
