@@ -70,6 +70,7 @@ KEY_TOP = (247, 234, 202, .10, 21)
 KEY_BACK_TOP = (233, 194, 126, .11, 19)
 KEY_INK = (65, 59, 48, .04, 16)
 PAD_CASE = (150, 145, 130, .12, 21)
+PAD_BACK = (119, 113, 102, .09, 20)
 PAD_RED = (223, 59, 24, .13, 18)
 PAD_GREEN = (63, 169, 68, .10, 18)
 SHORT_KEYS = {"KeyEnter", "KeyBackspace", "KeyCopy", "KeyPaste"}
@@ -286,16 +287,22 @@ def add_keyboard(scene, amount, frame):
               size * np.array([.23, .015, .035]), KEY_TOP, axes)
 
 
-def add_gamepad(scene, amount, frame):
+def gamepad_pose(amount, frame):
     size = amount ** .48
-    front = min(frame, 4) if frame else 0
-    tilt = .13 if front == 1 else -.13 if front == 2 else 0.
-    axes = rx(.90 + (.11 if front == 3 else -.08 if front == 4 else 0.)) @ rz(tilt)
-    center = vec(-.012, .554 - .25 * (1 - amount), 1.145)
+    roll = .11 if frame == 1 else -.11 if frame == 2 else 0.
+    pitch = mix(-.47, -1.28, amount) + (.085 if frame == 3 else -.08 if frame == 4 else 0.)
+    center = vec(-.012, mix(.337, .735, amount), mix(.972, 1.115, amount))
+    return size, center, rx(pitch) @ rz(roll)
+
+
+def add_gamepad(scene, pose, frame):
+    size, center, axes = pose
     scene.ell(center, size * np.array([.505, .077, .238]), PAD_CASE, axes)
     for side in (-1, 1):
-        grip = center + axes @ (size * vec(.319 * side, -.006, .135))
-        scene.ell(grip, size * np.array([.142, .072, .169]), PAD_CASE, axes @ ry(.30 * side))
+        grip = center + axes @ (size * vec(.319 * side, -.006, -.118))
+        scene.ell(grip, size * np.array([.142, .072, .169]), PAD_CASE, axes @ ry(-.30 * side))
+    back = center + axes @ (size * vec(0, -.071, -.018))
+    scene.box(back, size * np.array([.235, .014, .118]), PAD_BACK, axes)
     cross = center + axes @ (size * vec(-.238, .083, .018))
     scene.box(cross, size * np.array([.112, .017, .032]), KEY_INK, axes)
     scene.box(cross, size * np.array([.033, .017, .106]), KEY_INK, axes)
@@ -412,6 +419,7 @@ def compose(state, time, live_eyes=False):
     pad_pose = ease(time) if state == "PadIn" else float(state == "PadHold")
     key_frame = round(time * 4) if state == "KeysHold" else 0
     pad_frame = round(time * 5) if state == "PadHold" else 0
+    pad = gamepad_pose(pad_pose, pad_frame) if pad_pose else None
     short_key = cue(time, 0., .48, .72, 1.) if state in SHORT_KEYS else 0.
     phase = hold_phase(state, time * (STATES[state] - 1)) if state in HOLDS else 0.
     sniff_wave = (3 if state == "HighSniff" else 2) * phase
@@ -671,12 +679,18 @@ def compose(state, time, live_eyes=False):
             reach = vec(.273 * side, .421 - .094 * hit, 1.009 + .062 * hit - .097 * (key_frame == 4 and side < 0))
             wrist = mix(wrist, reach, key_pose)
             palm_axes = ry(side * .109) @ rx(-(.30 + .29 * hit) * key_pose)
-        if pad_pose:
-            hit = pad_frame in ((1, 2, 3, 4) if side < 0 else (5,))
-            thumb = (-.048 if pad_frame == 1 else .046 if pad_frame == 2 else 0.) if side < 0 else 0.
-            reach = vec(side * (.462 - .082 * hit) + thumb, .528 + .071 * hit + .022 * (pad_frame == 3), .987 + .052 * hit)
+        if pad is not None:
+            pad_size, pad_center, pad_axes = pad
+            grip_point = vec(.433 * side, .016, -.104)
+            if side < 0 and 1 <= pad_frame <= 4:
+                dx = -.032 if pad_frame == 1 else .036 if pad_frame == 2 else 0.
+                dz = .026 if pad_frame == 3 else -.030 if pad_frame == 4 else 0.
+                grip_point = vec(-.337 + dx, .072, -.024 + dz)
+            elif side > 0 and pad_frame == 5:
+                grip_point = vec(.362, .075, -.019)
+            reach = pad_center + pad_axes @ (pad_size * grip_point)
             wrist = mix(wrist, reach, pad_pose)
-            palm_axes = ry(-side * .47 * pad_pose) @ rx(-.33 * pad_pose) @ rz(side * .16 * pad_pose)
+            palm_axes = pad_axes @ ry(-side * .64 * pad_pose) @ rx(.48 * (1 - pad_pose))
         if short_key and side > 0:
             press = cue(time, .17, .49, .70, .96)
             slide = .150 * ease((time - .44) / .33) if state == "KeyBackspace" else 0.
@@ -698,8 +712,8 @@ def compose(state, time, live_eyes=False):
         add_book(scene, volume, BOOK_SCALE * read ** .45, leaf)
     if key_pose > .01:
         add_keyboard(scene, key_pose, key_frame)
-    if pad_pose > .01:
-        add_gamepad(scene, pad_pose, pad_frame)
+    if pad is not None and pad_pose > .01:
+        add_gamepad(scene, pad, pad_frame)
     if short_key > .01:
         add_short_key(scene, state, short_key, time)
     if treating and 0 < time < 1:
