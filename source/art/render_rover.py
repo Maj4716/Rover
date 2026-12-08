@@ -31,6 +31,8 @@ STATES = {
     "Stand": 9, "Walk": WALK_FRAMES, "LieDown": 14, "Rest": 1, "RestBlink": 7,
     "Settle": 15, "Drowse": 9, "Sleep": 1, "Depart": 30, "Arrive": 26,
     "Pee": 43,
+    "KeysIn": 4, "KeysHold": 5, "PadIn": 4, "PadHold": 6,
+    "KeyEnter": 5, "KeyBackspace": 5, "KeyCopy": 5, "KeyPaste": 5,
 }
 LOOPS = {"Walk"}
 DEPTH_STATES = {"Depart", "Arrive"}
@@ -63,6 +65,14 @@ SPINE = (103, 36, 27, .26, 26)
 PAPER = (249, 228, 184, .10, 36)
 TYPE = (165, 135, 101, .02, 24)
 BONE = (254, 235, 184, .18, 24)
+KEY_CASE = (183, 173, 152, .10, 21)
+KEY_TOP = (247, 234, 202, .10, 21)
+KEY_BACK_TOP = (233, 194, 126, .11, 19)
+KEY_INK = (65, 59, 48, .04, 16)
+PAD_CASE = (150, 145, 130, .12, 21)
+PAD_RED = (223, 59, 24, .13, 18)
+PAD_GREEN = (63, 169, 68, .10, 18)
+SHORT_KEYS = {"KeyEnter", "KeyBackspace", "KeyCopy", "KeyPaste"}
 
 
 def vec(x, y, z):
@@ -256,6 +266,74 @@ def add_bone(scene, center, scale, angle):
                       (.082 * scale, .070 * scale, .066 * scale), BONE, angle)
 
 
+def add_keyboard(scene, amount, frame):
+    size = amount ** .55
+    center = vec(-.008, .240, 1.01 + .225 * (1 - amount))
+    axes = rx(.26) @ ry(.10)
+    scene.box(center, size * np.array([.643, .055, .283]), KEY_CASE, axes)
+    scene.box(center + axes @ (size * vec(0, .046, 0)), size * np.array([.61, .019, .254]), KEY_TOP, axes)
+    for row in range(3):
+        for col in range(8):
+            x = -.493 + col * .141
+            down = (frame in (1, 4) and col == 2 or frame == 2 and col == 5 or frame == 3 and col in (2, 5)) and row == 1
+            lift = .064 if down else .087
+            scene.box(center + axes @ (size * vec(x, lift, -.165 + .119 * row)),
+                      size * np.array([.052, .018, .043]), TYPE if down else KEY_TOP, axes)
+            if not down and (row + col) % 2 == 0:
+                scene.box(center + axes @ (size * vec(x, lift + .019, -.165 + .119 * row)),
+                          size * np.array([.014, .004, .009]), TYPE, axes)
+    scene.box(center + axes @ (size * vec(-.035, .087, .190)),
+              size * np.array([.23, .015, .035]), KEY_TOP, axes)
+
+
+def add_gamepad(scene, amount, frame):
+    size = amount ** .48
+    front = min(frame, 4) if frame else 0
+    tilt = .13 if front == 1 else -.13 if front == 2 else 0.
+    axes = rx(.90 + (.11 if front == 3 else -.08 if front == 4 else 0.)) @ rz(tilt)
+    center = vec(-.012, .554 - .25 * (1 - amount), 1.145)
+    scene.ell(center, size * np.array([.505, .077, .238]), PAD_CASE, axes)
+    for side in (-1, 1):
+        grip = center + axes @ (size * vec(.319 * side, -.006, .135))
+        scene.ell(grip, size * np.array([.142, .072, .169]), PAD_CASE, axes @ ry(.30 * side))
+    cross = center + axes @ (size * vec(-.238, .083, .018))
+    scene.box(cross, size * np.array([.112, .017, .032]), KEY_INK, axes)
+    scene.box(cross, size * np.array([.033, .017, .106]), KEY_INK, axes)
+    for x, z, color in ((.177, .064, PAD_GREEN), (.322, -.040, PAD_RED)):
+        height = .072 if frame == 5 and color == PAD_RED else .096
+        scene.ell(center + axes @ (size * vec(x, height, z)), size * np.array([.063, .025, .054]), color, axes)
+    scene.box(center + axes @ (size * vec(0, .085, -.035)), size * np.array([.045, .011, .019]), KEY_INK, axes)
+
+
+def add_short_key(scene, state, amount, time):
+    size = amount ** .6
+    if state in ("KeyEnter", "KeyBackspace"):
+        shift = -.161 * ease((time - .44) / .32) if state == "KeyBackspace" else 0.
+        center = vec(.145 + shift, .215 + .023 * (1 - amount), 1.13)
+        axes = rx(.36) @ ry(.16)
+        scene.box(center, size * np.array([.225, .063, .175]), KEY_CASE, axes)
+        top = KEY_TOP if state == "KeyEnter" else KEY_BACK_TOP
+        scene.box(center + axes @ (size * vec(0, .048, 0)), size * np.array([.210, .037, .157]), top, axes)
+        scene.box(center + axes @ (size * vec(-.021, .088, .085)), size * np.array([.092, .005, .019]), KEY_INK, axes)
+        scene.box(center + axes @ (size * vec(-.101, .088, .085)), size * np.array([.017, .005, .037]), KEY_INK, axes @ ry(.66))
+        if state == "KeyEnter":
+            scene.box(center + axes @ (size * vec(.064, .088, .039)), size * np.array([.019, .005, .054]), KEY_INK, axes)
+    else:
+        # Keep the paper clearly visible in front of the paw at 1×.
+        center = vec(.105, .230 + .043 * (1 - amount), 1.07)
+        axes = rx(.44) @ ry(-.17)
+        scene.box(center, size * np.array([.224, .014, .171]), PAPER, axes)
+        if state == "KeyCopy" and time >= .46:
+            offset = size * vec(-.246, .038, .133) * ease((time - .40) / .22)
+            second_axes = rx(.36) @ ry(.28)
+            second = center + axes @ offset
+            scene.box(second, size * np.array([.206, .012, .162]), KEY_TOP, second_axes)
+            scene.box(second + second_axes @ (size * vec(0, .013, .067)),
+                      size * np.array([.125, .005, .014]), TYPE, second_axes)
+        for z in (-.061, .007, .075):
+            scene.box(center + axes @ (size * vec(.018, .015, z)), size * np.array([.124, .003, .008]), TYPE, axes)
+
+
 def pose_amount(state, name, time, full, hold, end=1., start=0.):
     return cue(time, start, full, hold, end) if state == name else 0.
 
@@ -330,6 +408,11 @@ def compose(state, time, live_eyes=False):
     behind = pose_amount(state, "LookBehind", time, .28, .72, 1., .045)
     ear_lag = pose_amount(state, "Look", time, .307, .44, .62, .135) - look
     page_turn = pose_amount(state, "Read", time, .47, .572, .69, .40)
+    key_pose = ease(time) if state == "KeysIn" else float(state == "KeysHold")
+    pad_pose = ease(time) if state == "PadIn" else float(state == "PadHold")
+    key_frame = round(time * 4) if state == "KeysHold" else 0
+    pad_frame = round(time * 5) if state == "PadHold" else 0
+    short_key = cue(time, 0., .48, .72, 1.) if state in SHORT_KEYS else 0.
     phase = hold_phase(state, time * (STATES[state] - 1)) if state in HOLDS else 0.
     sniff_wave = (3 if state == "HighSniff" else 2) * phase
     read_wave = sin(phase)
@@ -443,6 +526,8 @@ def compose(state, time, live_eyes=False):
         head_yaw += .40 * checking + .26 * lift_leg + .13 * relief
         pitch += .092 * lift_leg - .127 * relief
         roll += .067 * checking - .074 * relief
+    pitch += .10 * key_pose + .054 * pad_pose + (.19 if state == "KeyEnter" else .062) * short_key
+    roll += .13 * short_key * (state == "KeyBackspace") + .032 * (pad_frame == 1) - .032 * (pad_frame == 2)
     head_axes = ry(head_yaw) @ rx(pitch) @ rz(roll)
     head_scale = HEAD_SCALE * (1 - .078 * stand) * (1 - .182 * depart_turn)
     ears = .38 * greet * sin(12 * pi * time - .26) + .21 * wag * sin(10 * pi * time - .45)
@@ -581,8 +666,25 @@ def compose(state, time, live_eyes=False):
         if side == 1:
             wrist = mix(wrist, vec(.410 + .061 * sin(13 * pi * time), .732 + .048 * sin(12 * pi * time), .831), greet)
             palm_axes = ry(side * .125) @ rz(-.24 * greet) @ rx(-1.20 * greet - .24 * grip + palm_pitch)
+        if key_pose:
+            hit = key_frame == 3 or key_frame in ((1, 4) if side < 0 else (2,))
+            reach = vec(.273 * side, .421 - .094 * hit, 1.009 + .062 * hit - .097 * (key_frame == 4 and side < 0))
+            wrist = mix(wrist, reach, key_pose)
+            palm_axes = ry(side * .109) @ rx(-(.30 + .29 * hit) * key_pose)
+        if pad_pose:
+            hit = pad_frame in ((1, 2, 3, 4) if side < 0 else (5,))
+            thumb = (-.048 if pad_frame == 1 else .046 if pad_frame == 2 else 0.) if side < 0 else 0.
+            reach = vec(side * (.462 - .082 * hit) + thumb, .528 + .071 * hit + .022 * (pad_frame == 3), .987 + .052 * hit)
+            wrist = mix(wrist, reach, pad_pose)
+            palm_axes = ry(-side * .47 * pad_pose) @ rx(-.33 * pad_pose) @ rz(side * .16 * pad_pose)
+        if short_key and side > 0:
+            press = cue(time, .17, .49, .70, .96)
+            slide = .150 * ease((time - .44) / .33) if state == "KeyBackspace" else 0.
+            reach = vec(.195 - slide, .405 - .108 * press, 1.012 + .042 * press)
+            wrist = mix(wrist, reach, short_key)
+            palm_axes = ry(-.19 * short_key) @ rx(-.41 * short_key)
         elbow = mix(upper + vec(side * .014, -.282, .050 if side < 0 else .081), (upper + wrist) / 2 + vec(side * .027, -.041, .012),
-                    max(stand, rest, grip, greet, paw_lift))
+                    max(stand, rest, grip, greet, paw_lift, .75 * key_pose, pad_pose, .69 * short_key * (side > 0)))
         scene.swept_limb(upper, elbow, wrist + palm_axes @ vec(0, .028, -.040), leg_radii, .106)
         make_paw(scene, wrist, palm_axes, (side == 1 and greet > .60) or paw_lift > .35,
                  size=mix(1.15, 1.08, stand), pad_material=DARK_PAD if state == "PawPrints" else PAD)
@@ -594,6 +696,12 @@ def compose(state, time, live_eyes=False):
     if read > .024:
         leaf = ease((time - .423) / .174)
         add_book(scene, volume, BOOK_SCALE * read ** .45, leaf)
+    if key_pose > .01:
+        add_keyboard(scene, key_pose, key_frame)
+    if pad_pose > .01:
+        add_gamepad(scene, pad_pose, pad_frame)
+    if short_key > .01:
+        add_short_key(scene, state, short_key, time)
     if treating and 0 < time < 1:
         pick = ease((time - .16) / .20)
         release = ease((time - .86) / .07)
@@ -612,6 +720,8 @@ def compose(state, time, live_eyes=False):
     gaze_x = NEUTRAL_GAZE[0] - .40 * eye_lead + .269 * behind + read * (-.473 + .038 * read_wave) - .099 * printing
     gaze_y = NEUTRAL_GAZE[1] + .563 * look_up - .385 * read - .518 * sniff - .500 * high_sniff - .05 * treat
     gaze_y += -.45 * collect + .09 * greet - .32 * printing
+    gaze_y -= .25 * key_pose + .13 * pad_pose + .30 * short_key
+    gaze_x += .11 * (pad_frame == 2) - .11 * (pad_frame == 1)
     pant = max(wag * (.26 + .74 * cue(time, .21, .38, .65, .87)), greet * .18, treat * .41, bark * .49, lick_mouth * .92)
     if peeing:
         gaze_x += .49 * checking + .25 * relief

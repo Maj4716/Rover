@@ -15,6 +15,7 @@ namespace RoverPet
             if (IsDisposed || IsExiting || IsSettingsOpen)
                 return;
             IsSettingsOpen = true;
+            RefreshKeyboardRegistration();
             try
             {
                 menu.Close();
@@ -25,6 +26,7 @@ namespace RoverPet
             finally
             {
                 IsSettingsOpen = false;
+                RefreshKeyboardRegistration();
             }
         }
 

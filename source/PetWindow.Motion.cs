@@ -72,7 +72,7 @@ namespace RoverPet
             {
                 return !IsWalking && !IsWaking && !IsNapping && !IsResting
                     && motion != "Idle" && motion != "TapBlink" && motion != "ReturnToIdle"
-                    && !IsLeaving && !IsEntering;
+                    && !IsLeaving && !IsEntering && !IsKeyboardProp;
             }
         }
 
@@ -89,6 +89,8 @@ namespace RoverPet
                 case "LeaveDuringArrival": source = "Arrive"; break;
                 case "Arrive": if (!art.HasClip("Arrive")) source = "Depart"; break;
                 case "TapBlink": source = "Blink"; break;
+                case "KeysOut": source = "KeysIn"; break;
+                case "PadOut": source = "PadIn"; break;
             }
             reversed = source != state && state != "TapBlink";
             skipHold = false;
@@ -157,11 +159,20 @@ namespace RoverPet
 
         private void AdvanceMotion(long now)
         {
+            UpdateKeyboardForeground();
+            KeyboardMode keyboardMode = keyboard.Update(now);
+            if (AdvanceKeyboardProp(keyboardMode, now))
+                return;
             if (motion == "Idle" || motion == "Rest" || motion == "Sleep")
             {
                 if (held || menu.Visible || IsSettingsOpen || clickDeadline != 0)
+                {
+                    keyboard.ClearGesture();
                     return;
+                }
                 if ((motion != "Sleep" || programRequests.Count > 0) && RunQueued(now))
+                    return;
+                if (StartKeyboardAction(keyboardMode, now))
                     return;
                 if (!StartAutomaticAction(now) && motion != "Sleep")
                     StartIdleAction(now);
@@ -285,6 +296,8 @@ namespace RoverPet
 
         private int ClipFrame(long now)
         {
+            if (motion == "KeysHold") return keyboard.TypingFrame(now);
+            if (motion == "PadHold") return keyboard.GameFrame();
             if (held && IsWalking)
                 now = Math.Min(now, pressedAt);
             int sample = (int)(Math.Max(0, now - began) / frameDelay);
@@ -661,6 +674,7 @@ namespace RoverPet
         private void BeginExit(long now)
         {
             exitRequested = true;
+            StopKeyboardInput();
             programTimer.Stop();
             programRequests.Clear();
             if (held && IsWalking)

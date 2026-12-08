@@ -75,6 +75,7 @@ namespace RoverPet
         public bool TrackEyes = true;
         public bool RetroPixels = true;
         public ProgramActionRule[] ProgramActionRules = new ProgramActionRule[0];
+        public KeyboardSettings Keyboard = new KeyboardSettings();
         public Point? Position;
         public SavedPlacement Placement;
 
@@ -132,6 +133,7 @@ namespace RoverPet
             Bubbles = ReadFlag(entries, "Bubbles", Bubbles);
             TrackEyes = ReadFlag(entries, "TrackEyes", TrackEyes);
             RetroPixels = ReadFlag(entries, "RetroPixels", RetroPixels);
+            Keyboard = KeyboardSettings.Read(entries);
             var rules = new Dictionary<string, ProgramActionRule>(StringComparer.OrdinalIgnoreCase);
             foreach (var entry in entries)
             {
@@ -208,6 +210,7 @@ namespace RoverPet
             }
             for (int i = 0; i < ProgramActionRules.Length; i++)
                 lines.Add(ProgramActionRule.SettingPrefix + i.ToString(CultureInfo.InvariantCulture) + "=" + ProgramActionRules[i].Encode());
+            Keyboard.Write(lines);
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(file));

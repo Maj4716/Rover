@@ -17,10 +17,12 @@ namespace RoverPet
         public bool Roam { get { return roam.Checked; } }
         public int AutomaticActionMinutes { get { return (int)actionInterval.Value; } }
         public int IdleNapMinutes { get { return (int)napAfter.Value; } }
+        public KeyboardSettings Keyboard { get; private set; }
 
         public RoverSettingsDialog(Preferences options, Icon icon, Rectangle workArea)
         {
             this.workArea = workArea;
+            Keyboard = options.Keyboard;
             dialogFont = new Font("Microsoft YaHei UI", 9f);
             SuspendLayout();
             Text = "Rover 设置";
@@ -34,7 +36,7 @@ namespace RoverPet
             Location = workArea.Location;
             AutoScaleDimensions = new SizeF(96, 96);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(372, 244);
+            ClientSize = new Size(372, 273);
 
             var layout = new TableLayoutPanel
             {
@@ -65,6 +67,15 @@ namespace RoverPet
             };
             AddFullRow(layout, help, 4);
 
+            var keyboard = new Button { Text = "键盘联动…", AutoSize = true, Anchor = AnchorStyles.Left, TabIndex = 4 };
+            keyboard.Click += delegate
+            {
+                using (var dialog = new KeyboardSettingsDialog(Keyboard, icon, workArea))
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                        Keyboard = dialog.Settings;
+            };
+            AddFullRow(layout, keyboard, 5);
+
             var ok = new Button { Text = "确定", DialogResult = DialogResult.OK, Size = new Size(76, 27), TabIndex = 0 };
             var cancel = new Button { Text = "取消", DialogResult = DialogResult.Cancel, Size = new Size(76, 27), TabIndex = 1 };
             var buttons = new FlowLayoutPanel
@@ -75,7 +86,7 @@ namespace RoverPet
                 FlowDirection = FlowDirection.RightToLeft,
                 WrapContents = false,
                 Margin = Padding.Empty,
-                TabIndex = 4
+                TabIndex = 5
             };
             buttons.Controls.AddRange(new Control[] { cancel, ok });
             AddFullRow(layout, buttons, 6);

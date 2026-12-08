@@ -214,6 +214,13 @@ namespace RoverPet
             finally { CloseHandle(process); }
         }
 
+        internal static string ProgramAtWindow(IntPtr window)
+        {
+            int processId;
+            GetWindowThreadProcessId(window, out processId);
+            return processId <= 0 ? null : ImagePath(processId, new StringBuilder(32768));
+        }
+
         private delegate bool WindowCallback(IntPtr window, IntPtr parameter);
 
         [DllImport("user32.dll")]

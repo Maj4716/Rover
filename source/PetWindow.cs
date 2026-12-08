@@ -48,6 +48,7 @@ namespace RoverPet
         {
             this.art = art;
             Options = options;
+            keyboard = new KeyboardActivity(options.Keyboard);
             gaze = glance = art.NeutralGaze;
             Text = WindowTitle;
             Icon = art.Icon;
@@ -531,20 +532,26 @@ namespace RoverPet
             if (IsDisposed || IsExiting || IsSettingsOpen)
                 return;
             IsSettingsOpen = true;
+            RefreshKeyboardRegistration();
             try
             {
                 menu.Close();
                 using (var dialog = new RoverSettingsDialog(Options, art.Icon, Screen.FromPoint(Cursor.Position).WorkingArea))
                 {
-                    if (dialog.ShowDialog(this) == DialogResult.OK
-                        && !ApplyAutomaticSettings(dialog.AutoPlay, dialog.Roam, dialog.AutomaticActionMinutes, dialog.IdleNapMinutes))
-                        MessageBox.Show(this, "本次运行已应用设置。配置文件保存失败。", "Rover 设置",
-                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                    {
+                        Options.Keyboard = dialog.Keyboard;
+                        keyboard.Configure(Options.Keyboard);
+                        if (!ApplyAutomaticSettings(dialog.AutoPlay, dialog.Roam, dialog.AutomaticActionMinutes, dialog.IdleNapMinutes))
+                            MessageBox.Show(this, "本次运行已应用设置。配置文件保存失败。", "Rover 设置",
+                                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
                 }
             }
             finally
             {
                 IsSettingsOpen = false;
+                RefreshKeyboardRegistration();
             }
         }
 
@@ -618,12 +625,20 @@ namespace RoverPet
         protected override void OnVisibleChanged(EventArgs e)
         {
             base.OnVisibleChanged(e);
+            RefreshKeyboardRegistration();
             if (decoration != null)
                 decoration.SetVisible(Visible && previousFrame >= 0 && !presentFailed);
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            RefreshKeyboardRegistration();
+        }
+
         protected override void OnHandleDestroyed(EventArgs e)
         {
+            StopKeyboardInput();
             if (decoration != null)
             {
                 decoration.Dispose();
@@ -634,6 +649,13 @@ namespace RoverPet
 
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg == RawKeyboard.InputMessage)
+                ReadKeyboardInput(message.LParam);
+            else if (message.Msg == RawKeyboard.DeviceMessage && keyboard != null)
+            {
+                keyboard.Reset();
+                keyboardForeground = IntPtr.Zero;
+            }
             if (message.Msg == Native.ShowPetMessage)
             {
                 ShowPet();
@@ -670,6 +692,7 @@ namespace RoverPet
             }
             timer.Stop();
             programTimer.Stop();
+            StopKeyboardInput();
             SavePosition();
             tray.Visible = false;
         }
@@ -678,6 +701,7 @@ namespace RoverPet
         {
             if (disposing)
             {
+                StopKeyboardInput();
                 if (timer != null) timer.Dispose();
                 programTimer.Dispose();
                 if (tray != null) tray.Dispose();
