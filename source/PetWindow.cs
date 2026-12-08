@@ -76,6 +76,7 @@ namespace RoverPet
             tray.MouseDoubleClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowPet(); };
             timer = new Timer { Interval = 50 };
             timer.Tick += delegate { Tick(); };
+            programTimer.Tick += delegate { PollProgramActions(); };
             if (options.Placement == null && options.Position.HasValue)
                 SavePosition();
         }
@@ -109,6 +110,7 @@ namespace RoverPet
             }
             RenderFrame(now);
             timer.Start();
+            ResetProgramWatcher();
         }
 
         protected override void OnPaintBackground(PaintEventArgs e) { }
@@ -667,6 +669,7 @@ namespace RoverPet
                 return;
             }
             timer.Stop();
+            programTimer.Stop();
             SavePosition();
             tray.Visible = false;
         }
@@ -676,6 +679,7 @@ namespace RoverPet
             if (disposing)
             {
                 if (timer != null) timer.Dispose();
+                programTimer.Dispose();
                 if (tray != null) tray.Dispose();
                 if (menu != null) menu.Dispose();
                 if (canvas != null)

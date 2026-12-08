@@ -30,25 +30,15 @@ namespace RoverPet
             Renderer = new RoverMenuRenderer();
             heading = new ToolStripMenuItem("Rover 桌宠") { Name = "Heading", Enabled = false };
             var actions = new ToolStripMenuItem("表演动作");
-            actions.DropDownItems.AddRange(new ToolStripItem[]
+            foreach (RoverAction action in RoverAction.Performances)
             {
-                Item("摇尾巴", () => pet.Act("Wag", null)),
-                Item("东张西望", () => pet.Act("Look", null)),
-                Item("回头看看", () => pet.Act("LookBehind", null)),
-                Item("贴地嗅闻", () => pet.Act("Sniff", null)),
-                Item("站着嗅闻", () => pet.Act("HighSniff", null)),
-                Item("挠挠痒", () => pet.Act("Scratch", null)),
-                Item("翻翻书", () => pet.Act("Read", null)),
-                Item("叼起骨头", () => pet.Act("Treat", null)),
-                new ToolStripSeparator(),
-                Item("汪一声", () => pet.Act("Bark", null)),
-                Item("舔一下", () => pet.Act("Lick", null)),
-                Item("留下爪印", () => pet.Act("PawPrints", null)),
-                Item("走几步", pet.TakeWalk)
-            });
+                if (action.Key == "Bark") actions.DropDownItems.Add(new ToolStripSeparator());
+                if (action.Key == "Stroll") actions.DropDownItems.Add(Item(action.Label, pet.TakeWalk));
+                else actions.DropDownItems.Add(Item(action.Label, () => pet.Act(action.Key, null)));
+            }
 
-            sleep = Item("打个盹", pet.ToggleSleep);
-            rest = Item("趴一会儿", pet.ToggleRest);
+            sleep = Item(RoverAction.Sleep.Label, pet.ToggleSleep);
+            rest = Item(RoverAction.Rest.Label, pet.ToggleRest);
             var corner = Item("找个角落", () => pet.Act("Pee", null));
             corner.Available = false;
             var appearance = new ToolStripMenuItem("外观与行为");
@@ -77,8 +67,9 @@ namespace RoverPet
 
             Items.AddRange(new ToolStripItem[]
             {
-                heading, Item("打个招呼", () => pet.Act("Paw", "嗨，见到你真好！")), actions, rest, sleep, corner,
+                heading, Item(RoverAction.Greeting.Label, () => pet.Act(RoverAction.Greeting.Key, "嗨，见到你真好！")), actions, rest, sleep, corner,
                 new ToolStripSeparator(), appearance, Item("设置…", () => pet.BeginInvoke((Action)pet.ShowSettings)),
+                Item("程序触发动作…", () => pet.BeginInvoke((Action)pet.ShowProgramActions)),
                 visibility, new ToolStripSeparator(), Item("退出 Rover", pet.Close)
             });
             Opening += (sender, e) =>

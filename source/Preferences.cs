@@ -74,6 +74,7 @@ namespace RoverPet
         public bool Bubbles = true;
         public bool TrackEyes = true;
         public bool RetroPixels = true;
+        public ProgramActionRule[] ProgramActionRules = new ProgramActionRule[0];
         public Point? Position;
         public SavedPlacement Placement;
 
@@ -131,6 +132,16 @@ namespace RoverPet
             Bubbles = ReadFlag(entries, "Bubbles", Bubbles);
             TrackEyes = ReadFlag(entries, "TrackEyes", TrackEyes);
             RetroPixels = ReadFlag(entries, "RetroPixels", RetroPixels);
+            var rules = new Dictionary<string, ProgramActionRule>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in entries)
+            {
+                if (!entry.Key.StartsWith(ProgramActionRule.SettingPrefix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                ProgramActionRule rule = ProgramActionRule.Decode(entry.Value);
+                if (rule != null) rules[rule.Program.Path] = rule;
+            }
+            ProgramActionRules = new ProgramActionRule[rules.Count];
+            rules.Values.CopyTo(ProgramActionRules, 0);
         }
 
         public int RetroScaleAt(int dpi)
@@ -195,6 +206,8 @@ namespace RoverPet
                 lines.Add("AnchorY=" + Placement.Y.ToString("R", CultureInfo.InvariantCulture));
                 lines.Add("Docked=" + Placement.Docked);
             }
+            for (int i = 0; i < ProgramActionRules.Length; i++)
+                lines.Add(ProgramActionRule.SettingPrefix + i.ToString(CultureInfo.InvariantCulture) + "=" + ProgramActionRules[i].Encode());
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(file));

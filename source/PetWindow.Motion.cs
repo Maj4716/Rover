@@ -161,7 +161,7 @@ namespace RoverPet
             {
                 if (held || menu.Visible || IsSettingsOpen || clickDeadline != 0)
                     return;
-                if (motion != "Sleep" && RunQueued(now))
+                if ((motion != "Sleep" || programRequests.Count > 0) && RunQueued(now))
                     return;
                 if (!StartAutomaticAction(now) && motion != "Sleep")
                     StartIdleAction(now);
@@ -548,9 +548,11 @@ namespace RoverPet
 
         private bool RunQueued(long now)
         {
-            PendingAction next = clickRequest ?? menuRequest;
-            if (next == null || clickDeadline != 0)
+            if (clickDeadline != 0)
                 return false;
+            PendingAction next = clickRequest ?? menuRequest;
+            if (next == null)
+                return RunProgramAction(now);
             if (clickRequest != null) clickRequest = null;
             else menuRequest = null;
             StartAction(next.Name, next.Line, now);
@@ -601,6 +603,8 @@ namespace RoverPet
         {
             if (exitRequested)
                 return;
+            if (Visible && !IsLeaving)
+                programRequests.Clear();
             if (!Visible || IsLeaving)
                 ShowPet();
             else if (IsEntering)
@@ -657,6 +661,8 @@ namespace RoverPet
         private void BeginExit(long now)
         {
             exitRequested = true;
+            programTimer.Stop();
+            programRequests.Clear();
             if (held && IsWalking)
                 began += Math.Max(0, now - pressedAt);
             held = false;
