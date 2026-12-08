@@ -49,6 +49,8 @@ namespace RoverPet
 
             sleep = Item("打个盹", pet.ToggleSleep);
             rest = Item("趴一会儿", pet.ToggleRest);
+            var corner = Item("找个角落", () => pet.Act("Pee", null));
+            corner.Available = false;
             var appearance = new ToolStripMenuItem("外观与行为");
             var size = new ToolStripMenuItem("桌宠大小");
             sizes = new ToolStripMenuItem[ZoomAmounts.Length];
@@ -75,7 +77,7 @@ namespace RoverPet
 
             Items.AddRange(new ToolStripItem[]
             {
-                heading, Item("打个招呼", () => pet.Act("Paw", "嗨，见到你真好！")), actions, rest, sleep,
+                heading, Item("打个招呼", () => pet.Act("Paw", "嗨，见到你真好！")), actions, rest, sleep, corner,
                 new ToolStripSeparator(), appearance, Item("设置…", () => pet.BeginInvoke((Action)pet.ShowSettings)),
                 visibility, new ToolStripSeparator(), Item("退出 Rover", pet.Close)
             });
@@ -88,6 +90,7 @@ namespace RoverPet
                 }
                 ApplyDpi(Native.MonitorDpi(Cursor.Position));
                 var options = pet.Options;
+                corner.Available = (Control.ModifierKeys & Keys.Shift) == Keys.Shift;
                 sleep.Text = pet.IsNapping ? "叫醒 Rover" : "打个盹";
                 rest.Text = pet.IsResting ? "坐起来" : "趴一会儿";
                 visibility.Text = pet.Visible && !pet.IsLeaving ? "隐藏到托盘" : "显示 Rover";

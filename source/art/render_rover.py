@@ -30,11 +30,13 @@ STATES = {
     "Sniff": 30, "HighSniff": 29, "PawPrints": 21, "Scratch": 32, "Read": 47, "Treat": 32,
     "Stand": 9, "Walk": WALK_FRAMES, "LieDown": 14, "Rest": 1, "RestBlink": 7,
     "Settle": 15, "Drowse": 9, "Sleep": 1, "Depart": 30, "Arrive": 26,
+    "Pee": 43,
 }
 LOOPS = {"Walk"}
 DEPTH_STATES = {"Depart", "Arrive"}
-STEP_UP_STATES = {"Stand", "Sniff", "HighSniff", "Lick", "Depart", "Arrive"}
+STEP_UP_STATES = {"Stand", "Sniff", "HighSniff", "Lick", "Depart", "Arrive", "Pee"}
 REST_YAW = SIT_YAW - .10
+PEE_YAW = -1.08
 BOOK_SCALE = .98
 LIVE_EYES = {"Idle", "Blink", "Wink", "EarFlick", "Tilt", "Rest", "RestBlink"}
 BAYER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]])
@@ -335,6 +337,12 @@ def compose(state, time, live_eyes=False):
     rest = ease(time) if state in ("LieDown", "Settle") else float(state in ("Rest", "RestBlink", "Drowse", "Sleep"))
     sleep = (ease((time - .39) / .61) if state == "Settle" else ease(time) if state == "Drowse" else float(state == "Sleep"))
     stand = ease(time) if state == "Stand" else float(state == "Walk")
+    peeing = state == "Pee"
+    checking = lift_leg = relief = 0.
+    if peeing:
+        checking = cue(time, .012, .075, .105, .174) - .86 * cue(time, .119, .177, .212, .298)
+        lift_leg = cue(time, .272, .413, .694, .826)
+        relief = cue(time, .704, .783, .862, .974)
     if state in ("Sniff", "HighSniff"):
         stand = cue(time, 0, .17, .85, 1)
     elif state == "Lick":
@@ -343,6 +351,8 @@ def compose(state, time, live_eyes=False):
         stand = collect
     elif state == "Wag":
         stand = .86 * wag
+    elif peeing:
+        stand = cue(time, .107, .342, .788, .982)
     depart_turn = ease((time - .11) / (DEPART_TURN_END - .11)) if state == "Depart" else 0.
     approach = 1 - ease((time - .67) / .33) if state == "Arrive" else 0.
     arrive_heading = 1 - ease((time - .77) / .23) if state == "Arrive" else 0.
@@ -363,7 +373,8 @@ def compose(state, time, live_eyes=False):
     floor_y = GROUND + (3 * stand if crossing_desktop else 0)
     stepping_up = state in STEP_UP_STATES
     rising = ease(time / DEPART_TURN_END) if state == "Depart" else stand
-    raised_yaw = {"Stand": WALK_YAW, "Depart": DEPART_YAW, "Arrive": ARRIVE_YAW, "Lick": -.12}.get(state, SIT_YAW)
+    raised_yaw = {"Stand": WALK_YAW, "Depart": DEPART_YAW, "Arrive": ARRIVE_YAW,
+                  "Lick": -.12, "Pee": PEE_YAW}.get(state, SIT_YAW)
     lowering = state in ("LieDown", "Settle")
 
     # One shared skeleton keeps the low, planted sit continuous with the walks.
@@ -373,6 +384,8 @@ def compose(state, time, live_eyes=False):
         yaw = mix(yaw, -.12, stand)
     elif state == "Arrive":
         yaw = mix(yaw, ARRIVE_YAW, arrive_heading)
+    elif peeing:
+        yaw = mix(yaw, PEE_YAW, stand)
     yaw = mix(yaw, PRESS_YAW, printing)
     yaw = mix(yaw, DEPART_YAW, depart_turn)
     scene = Scene(yaw)
@@ -390,6 +403,9 @@ def compose(state, time, live_eyes=False):
     shoulder[1] += .028 * bark
     hip[1] += .06 * high_sniff
     shoulder[1] += .26 * high_sniff
+    if peeing:
+        hip += vec(-.060, -.037, -.023) * lift_leg
+        shoulder += vec(-.038, .018, .006) * lift_leg
     shoulder_drop = 0.
     if state == "Depart":
         # Keep the torso's rise on screen consistent with the opposite heading on arrival.
@@ -423,6 +439,10 @@ def compose(state, time, live_eyes=False):
     head_yaw = mix(head_yaw, -yaw, .84 * treat) - 1.9 * put_back
     head_yaw = mix(head_yaw, .06, depart_turn)
     roll = -.017 + .116 * greet - .263 * scratch + .194 * tilt - .084 * look_up - .106 * sleep
+    if peeing:
+        head_yaw += .40 * checking + .26 * lift_leg + .13 * relief
+        pitch += .092 * lift_leg - .127 * relief
+        roll += .067 * checking - .074 * relief
     head_axes = ry(head_yaw) @ rx(pitch) @ rz(roll)
     head_scale = HEAD_SCALE * (1 - .078 * stand) * (1 - .182 * depart_turn)
     ears = .38 * greet * sin(12 * pi * time - .26) + .21 * wag * sin(10 * pi * time - .45)
@@ -434,6 +454,9 @@ def compose(state, time, live_eyes=False):
     waggle = .342 * wag * sin(10 * pi * time) + .148 * scratch * sin(12 * pi * time)
     waggle += .090 * read * sin(4 * pi * time) + .115 * stride * sin(gait) - .640 * depart_turn
     tail_rise = .51 * stand - .10 * high_sniff + .106 * bow + .17 * sniff + .170 * depart_turn
+    if peeing:
+        waggle += (.050 * lift_leg + .34 * relief) * sin(19 * pi * time)
+        tail_rise += .13 * lift_leg + .12 * relief
     tail_length = 1 - .55 * stand - .13 * sniff - .35 * rest
     lateral = 1 - .22 * stand - .19 * sniff
     tail = [tail_start, tail_start + vec(.065 * lateral + waggle * .14, -.113 + .24 * tail_rise + .027 * rest, -.183 * tail_length),
@@ -507,9 +530,15 @@ def compose(state, time, live_eyes=False):
         seated_root = haunch + (vec(0, .056, -.074) if side < 0 else vec(0, .029, -.097))
         standing_root = hip + vec(side * (.174 - .021 * depart_turn), .098, -.045)
         rear_start = mix(seated_root, standing_root, stand)
+        raised_rear = lift_leg if side > 0 else 0.
+        if raised_rear:
+            rear = mix(rear, vec(.604, .638, -.574), raised_rear)
+            rear_axes = rear_axes @ ry(.49 * raised_rear) @ rz(.74 * raised_rear) @ rx(-.39 * raised_rear)
         rear_end = rear + vec(0, .032, -.052)
         # A centered sweep forms a straight taper as the rear leg bears weight.
         knee = mix(knee, (rear_start + rear_end) / 2, stand)
+        if raised_rear:
+            knee = mix(knee, rear_start + vec(.234, -.124, -.137), raised_rear)
         rear_radii = tuple(mix(seated_radius, standing_radius, stand)
                            for seated_radius, standing_radius in zip(seated_radii, leg_radii))
         scene.swept_limb(rear_start, knee, rear_end, rear_radii, mix(.104, .106, stand))
@@ -584,6 +613,11 @@ def compose(state, time, live_eyes=False):
     gaze_y = NEUTRAL_GAZE[1] + .563 * look_up - .385 * read - .518 * sniff - .500 * high_sniff - .05 * treat
     gaze_y += -.45 * collect + .09 * greet - .32 * printing
     pant = max(wag * (.26 + .74 * cue(time, .21, .38, .65, .87)), greet * .18, treat * .41, bark * .49, lick_mouth * .92)
+    if peeing:
+        gaze_x += .49 * checking + .25 * relief
+        gaze_y += -.33 * lift_leg + .09 * relief
+        blink = max(blink, .24 * lift_leg)
+        wink = cue(time, .766, .813, .842, .908)
     expression = np.array([blink, gaze_x, gaze_y, .08 + .87 * max(wag, greet), pant, wink])
     make_face(scene, head, head_axes, head_scale, ears, pant, lick, hanging_tongue, .58 * flick * sin(5 * pi * time),
               max(sleep, .48 * sniff), depart_turn, max(sniff, high_sniff))
@@ -608,6 +642,8 @@ def compose(state, time, live_eyes=False):
         shadow += 18 * np.exp(-patch) * max(0., 1 - 6 * (paw[1] - .10))
     floor = Image.new("RGBA", image.size, (39, 19, 8, 0))
     floor.putalpha(Image.fromarray(np.maximum(0, shadow - 5).astype(np.uint8)))
+    if peeing:
+        paint_pee(floor, scene.root @ (hip + vec(.126, -.307, -.145)), time, floor_y)
     floor.alpha_composite(image)
     if bark > .19:
         paint_bark(floor, scene.root @ (head + head_axes @ (head_scale * vec(0, -.236, .615))), time)
@@ -643,6 +679,53 @@ def paint_pawprints(image, time, spots, floor_y):
             dx, dy, r = dx * 1.60, dy * 1.60, r * 1.60
             square = [part * STORAGE_SCALE for part in (x + dx - r, y + dy - r * .8, x + dx + r, y + dy + r * .8)]
             draw.ellipse(square, fill=(12, 14, 10, opacity), outline=(60, 190, 70, opacity), width=STORAGE_SCALE)
+    image.alpha_composite(layer)
+
+
+def paint_pee(image, origin, time, floor_y):
+    start, stop, spacing, flight = .389, .654, .016, .088
+    if time < start or time >= .988:
+        return
+    u = WIDTH / 2 + PIXELS_PER_UNIT * origin[0]
+    v = floor_y - PIXELS_PER_UNIT * (VIEW_Y @ origin)
+    landing_x, landing_y = 98., floor_y + 3.2
+    layer = Image.new("RGBA", image.size)
+    draw = ImageDraw.Draw(layer)
+
+    def pixel(x, y):
+        return round(x * STORAGE_SCALE), round(y * STORAGE_SCALE)
+
+    growth = ease((time - start - flight) / .145)
+    fade = 1 - ease((time - .895) / .093)
+    if growth:
+        radius_x, radius_y = 5.3 * growth, 1.65 * growth
+        draw.ellipse((pixel(landing_x - radius_x, landing_y - radius_y),
+                      pixel(landing_x + radius_x, landing_y + radius_y)),
+                     fill=(171, 118, 33, round(166 * fade)))
+        draw.line((pixel(landing_x - 2.8 * growth, landing_y - .35),
+                   pixel(landing_x + 2.3 * growth, landing_y - .35)),
+                  fill=(253, 217, 93, round(193 * fade)), width=STORAGE_SCALE)
+
+    for index in range(int((stop - start) / spacing) + 1):
+        age = (time - start - index * spacing) / flight
+        if 0 <= age <= 1:
+            x = mix(u, landing_x, age ** 1.14)
+            y = mix(v, landing_y, .23 * age + .77 * age ** 1.48)
+            draw.line((pixel(x - .56, y - .46), pixel(x + .50, y + .43)),
+                      fill=(255, 215, 76, 226), width=2 * STORAGE_SCALE)
+            draw.point(pixel(x - .43, y - .47), fill=(255, 245, 168, 254))
+
+    sprout = ease((time - .702) / .102)
+    if sprout:
+        top = landing_y - 6.3 * sprout
+        sway = sin(26 * pi * (time - .70)) * sprout * (1 - .65 * sprout)
+        draw.line((pixel(landing_x, landing_y), pixel(landing_x + sway, top)),
+                  fill=(53, 114, 51, round(247 * fade)), width=STORAGE_SCALE)
+        for dx, dy in ((-3.5, -.8), (3.5, -1.9)):
+            leaf = landing_x + sway + dx * sprout
+            tip = top + dy * sprout
+            draw.line((pixel(landing_x + sway, top + 1.6 * sprout), pixel(leaf, tip)),
+                      fill=(60, 190, 70, round(250 * fade)), width=2 * STORAGE_SCALE)
     image.alpha_composite(layer)
 
 
