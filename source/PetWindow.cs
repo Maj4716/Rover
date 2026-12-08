@@ -42,6 +42,7 @@ namespace RoverPet
         private Point pressAt;
         private Point dragOrigin;
         private long pressedAt;
+        internal bool IsSettingsOpen { get; private set; }
 
         public PetWindow(Artwork art, Preferences options)
         {
@@ -101,7 +102,7 @@ namespace RoverPet
             if (!exitRequested)
             {
                 Touch(now);
-                nextAutomaticAction = now + AutomaticActionInterval;
+                ScheduleAutomaticAction(now);
                 BeginArrival(now);
                 if (Options.Placement == null && !Options.Position.HasValue)
                     Say("嘿，我是 Rover！", now, 2650);
@@ -515,18 +516,50 @@ namespace RoverPet
 
         public void ToggleAutoPlay()
         {
-            Options.AutoPlay = !Options.AutoPlay;
-            long now = clock.ElapsedMilliseconds;
-            Touch(now);
-            nextAutomaticAction = now + AutomaticActionInterval;
-            Options.Save();
+            ApplyAutomaticSettings(!Options.AutoPlay, Options.Roam, Options.AutomaticActionMinutes, Options.IdleNapMinutes);
         }
 
         public void ToggleRoam()
         {
-            Options.Roam = !Options.Roam;
-            nextAutomaticAction = clock.ElapsedMilliseconds + AutomaticActionInterval;
-            Options.Save();
+            ApplyAutomaticSettings(Options.AutoPlay, !Options.Roam, Options.AutomaticActionMinutes, Options.IdleNapMinutes);
+        }
+
+        internal void ShowSettings()
+        {
+            if (IsDisposed || IsExiting || IsSettingsOpen)
+                return;
+            IsSettingsOpen = true;
+            try
+            {
+                menu.Close();
+                using (var dialog = new RoverSettingsDialog(Options, art.Icon, Screen.FromPoint(Cursor.Position).WorkingArea))
+                {
+                    if (dialog.ShowDialog(this) == DialogResult.OK
+                        && !ApplyAutomaticSettings(dialog.AutoPlay, dialog.Roam, dialog.AutomaticActionMinutes, dialog.IdleNapMinutes))
+                        MessageBox.Show(this, "本次运行已应用设置。配置文件保存失败。", "Rover 设置",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            finally
+            {
+                IsSettingsOpen = false;
+            }
+        }
+
+        private bool ApplyAutomaticSettings(bool autoPlay, bool roam, int actionMinutes, int napMinutes)
+        {
+            bool restartIdle = Options.AutoPlay != autoPlay || Options.IdleNapMinutes != napMinutes;
+            bool restartActions = Options.AutoPlay != autoPlay || Options.Roam != roam
+                || Options.AutomaticActionMinutes != actionMinutes;
+
+            Options.AutoPlay = autoPlay;
+            Options.Roam = roam;
+            Options.AutomaticActionMinutes = actionMinutes;
+            Options.IdleNapMinutes = napMinutes;
+            long now = clock.ElapsedMilliseconds;
+            if (restartIdle) Touch(now);
+            if (restartActions) ScheduleAutomaticAction(now);
+            return Options.Save();
         }
 
         public void ToggleBubbles()

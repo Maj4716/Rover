@@ -76,11 +76,12 @@ namespace RoverPet
             Items.AddRange(new ToolStripItem[]
             {
                 heading, Item("打个招呼", () => pet.Act("Paw", "嗨，见到你真好！")), actions, rest, sleep,
-                new ToolStripSeparator(), appearance, visibility, new ToolStripSeparator(), Item("退出 Rover", pet.Close)
+                new ToolStripSeparator(), appearance, Item("设置…", () => pet.BeginInvoke((Action)pet.ShowSettings)),
+                visibility, new ToolStripSeparator(), Item("退出 Rover", pet.Close)
             });
             Opening += (sender, e) =>
             {
-                if (pet.IsExiting)
+                if (pet.IsExiting || pet.IsSettingsOpen)
                 {
                     e.Cancel = true;
                     return;

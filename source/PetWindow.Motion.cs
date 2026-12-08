@@ -24,8 +24,7 @@ namespace RoverPet
             "Look", "LookBehind", "Sniff", "HighSniff", "Read", "Scratch", "Wag", "PawPrints", "Wink", "EarFlick", "Tilt"
         };
         private static readonly string[] RareIdleActions = { "Treat", "Lick" };
-        private const int NapAfter = 4 * 60 * 1000;
-        private const int AutomaticActionInterval = 15 * 60 * 1000;
+        private const long MillisecondsPerMinute = 60 * 1000;
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly Random random = new Random();
         private Clip clip;
@@ -160,7 +159,7 @@ namespace RoverPet
         {
             if (motion == "Idle" || motion == "Rest" || motion == "Sleep")
             {
-                if (held || menu.Visible || clickDeadline != 0)
+                if (held || menu.Visible || IsSettingsOpen || clickDeadline != 0)
                     return;
                 if (motion != "Sleep" && RunQueued(now))
                     return;
@@ -239,7 +238,8 @@ namespace RoverPet
 
         private void StartIdleAction(long now)
         {
-            if (Options.AutoPlay && now - lastActive >= NapAfter)
+            if (Options.AutoPlay && Options.IdleNapMinutes > 0
+                && now - lastActive >= Options.IdleNapMinutes * MillisecondsPerMinute)
             {
                 StartAction("Settle", null, now);
                 return;
@@ -256,7 +256,7 @@ namespace RoverPet
         {
             if (exitRequested || !Visible || now < nextAutomaticAction || (!Options.AutoPlay && !Options.Roam))
                 return false;
-            nextAutomaticAction = now + AutomaticActionInterval;
+            ScheduleAutomaticAction(now);
             if (Options.Roam && motion == "Idle" && (!Options.AutoPlay || random.Next(3) == 0) && StartWalk(now))
             {
                 Touch(now);
@@ -268,6 +268,11 @@ namespace RoverPet
             lastIdleAction = NextIdleAction();
             QueueAction(lastIdleAction, null, false, now);
             return true;
+        }
+
+        private void ScheduleAutomaticAction(long now)
+        {
+            nextAutomaticAction = now + Options.AutomaticActionMinutes * MillisecondsPerMinute;
         }
 
         private string NextIdleAction()

@@ -59,6 +59,9 @@ namespace RoverPet
     internal sealed class Preferences
     {
         public const int MaxRetroScale = 3;
+        public const int DefaultAutomaticActionMinutes = 15;
+        public const int DefaultIdleNapMinutes = 4;
+        public const int MaxTimingMinutes = 24 * 60;
         private readonly string file;
         private bool legacyRetroScale;
         public int Zoom = 135;
@@ -66,6 +69,8 @@ namespace RoverPet
         public bool StayOnTop = true;
         public bool AutoPlay = true;
         public bool Roam;
+        public int AutomaticActionMinutes = DefaultAutomaticActionMinutes;
+        public int IdleNapMinutes = DefaultIdleNapMinutes;
         public bool Bubbles = true;
         public bool TrackEyes = true;
         public bool RetroPixels = true;
@@ -121,6 +126,8 @@ namespace RoverPet
             StayOnTop = ReadFlag(entries, "StayOnTop", StayOnTop);
             AutoPlay = ReadFlag(entries, "AutoPlay", AutoPlay);
             Roam = ReadFlag(entries, "Roam", Roam);
+            AutomaticActionMinutes = ReadMinutes(entries, "AutomaticActionMinutes", 1, AutomaticActionMinutes);
+            IdleNapMinutes = ReadMinutes(entries, "IdleNapMinutes", 0, IdleNapMinutes);
             Bubbles = ReadFlag(entries, "Bubbles", Bubbles);
             TrackEyes = ReadFlag(entries, "TrackEyes", TrackEyes);
             RetroPixels = ReadFlag(entries, "RetroPixels", RetroPixels);
@@ -156,12 +163,24 @@ namespace RoverPet
             return entries.TryGetValue(key, out raw) && bool.TryParse(raw, out result) ? result : fallback;
         }
 
-        public void Save()
+        private static int ReadMinutes(Dictionary<string, string> entries, string key, int minimum, int fallback)
+        {
+            string raw;
+            int result;
+            return entries.TryGetValue(key, out raw)
+                && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out result)
+                && result >= minimum && result <= MaxTimingMinutes ? result : fallback;
+        }
+
+        public bool Save()
         {
             var lines = new List<string>
             {
                 "Zoom=" + Zoom.ToString(CultureInfo.InvariantCulture), "StayOnTop=" + StayOnTop,
-                "AutoPlay=" + AutoPlay, "Roam=" + Roam, "Bubbles=" + Bubbles, "TrackEyes=" + TrackEyes,
+                "AutoPlay=" + AutoPlay, "Roam=" + Roam,
+                "AutomaticActionMinutes=" + AutomaticActionMinutes.ToString(CultureInfo.InvariantCulture),
+                "IdleNapMinutes=" + IdleNapMinutes.ToString(CultureInfo.InvariantCulture),
+                "Bubbles=" + Bubbles, "TrackEyes=" + TrackEyes,
                 "RetroPixels=" + RetroPixels, "RetroScale=" + RetroScale.ToString(CultureInfo.InvariantCulture)
             };
             if (Position.HasValue)
@@ -185,9 +204,10 @@ namespace RoverPet
                     File.Replace(pending, file, null);
                 else
                     File.Move(pending, file);
+                return true;
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
     }
 }
